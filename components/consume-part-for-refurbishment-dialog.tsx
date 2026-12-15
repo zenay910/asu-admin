@@ -47,7 +47,7 @@ export function ConsumePartForRefurbishmentDialog({
   const sortedParts = useMemo(
     () =>
       [...parts].sort((a, b) =>
-        a.part_number.localeCompare(b.part_number, undefined, {
+        (a.part_number ?? '').localeCompare(b.part_number ?? '', undefined, {
           sensitivity: 'base',
         }),
       ),
@@ -168,7 +168,7 @@ export function ConsumePartForRefurbishmentDialog({
                 <SelectContent>
                   {sortedParts.map((row) => (
                     <SelectItem key={row.id} value={row.id}>
-                      {`${row.part_number} — ${row.name} (${row.quantity_on_hand} on hand)`}
+                      {`${row.part_number || 'No part number'} — ${row.name} (${row.quantity_on_hand} on hand)`}
                     </SelectItem>
                   ))}
                 </SelectContent>

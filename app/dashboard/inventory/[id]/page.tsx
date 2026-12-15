@@ -150,6 +150,13 @@ export default async function ApplianceDetailPage({ params }: PageProps) {
             <Button asChild>
               <Link href={`/dashboard/inventory/edit/${appliance.id}`}>Edit</Link>
             </Button>
+            <Button variant="outline" asChild>
+              <Link
+                href={`/dashboard/parts/new?applianceId=${encodeURIComponent(appliance.id)}&model=${encodeURIComponent(appliance.model_number)}`}
+              >
+                Add part from this appliance
+              </Link>
+            </Button>
             <DeleteApplianceDialog applianceId={appliance.id} variant="destructive" />
           </div>
         }

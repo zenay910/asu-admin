@@ -1,3 +1,4 @@
+import Image from 'next/image'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { AdjustPartStockDialog } from '@/components/adjust-part-stock-dialog'
@@ -42,7 +43,10 @@ function SpecRow({ label, value }: { label: string; value: string }) {
 
 function buildSpecRows(part: Part): Array<{ label: string; value: string }> {
   return [
-    { label: 'Part number', value: part.part_number },
+    { label: 'Part number', value: part.part_number || '—' },
+    { label: 'Number on the part', value: part.observed_marking || '—' },
+    { label: 'Replacement number', value: part.replacement_part_number || '—' },
+    { label: 'Source model', value: part.source_model_number || '—' },
     { label: 'Name', value: part.name },
     { label: 'Brand', value: part.brand || '—' },
     { label: 'Category', value: part.category || '—' },
@@ -124,7 +128,7 @@ export default async function PartDetailPage({ params }: PageProps) {
     <div className="space-y-8">
       <PageHeader
         title={part.name}
-        description={part.part_number}
+        description={part.part_number || part.observed_marking || 'No part number'}
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" asChild>
@@ -152,6 +156,85 @@ export default async function PartDetailPage({ params }: PageProps) {
           </Badge>
         ) : null}
       </div>
+
+      {part.photo_url || part.source_appliance_id ? (
+        <div className="flex flex-wrap items-start gap-4">
+          {part.photo_url ? (
+            <a href={part.photo_url} className="inline-block overflow-hidden rounded-md border border-border">
+              <Image
+                src={part.photo_url}
+                alt={`${part.name} photo`}
+                width={240}
+                height={160}
+                unoptimized
+                className="h-40 w-auto object-contain"
+              />
+            </a>
+          ) : null}
+          {part.source_appliance_id ? (
+            <p className="text-sm text-muted-foreground">
+              Source appliance{' '}
+              <Link
+                href={`/dashboard/inventory/${part.source_appliance_id}`}
+                className="font-medium text-foreground underline underline-offset-2"
+              >
+                {part.source_model_number || part.source_appliance_id}
+              </Link>
+              . A source appliance is not a compatibility link unless a catalog page lists that model.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {part.supplier_links.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Supplier links</CardTitle>
+            <CardDescription>
+              Saved pages open directly. This does not run another lookup.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ul className="space-y-3">
+              {part.supplier_links.map((link) => (
+                <li key={link.url} className="text-sm">
+                  <a
+                    href={link.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-medium text-foreground underline underline-offset-2"
+                  >
+                    {link.supplierName}
+                  </a>
+                  <p className="text-xs text-muted-foreground">
+                    {link.kind === 'shortcut'
+                      ? 'Search shortcut. This is not a found listing.'
+                      : link.kind === 'manual'
+                        ? 'Added by hand.'
+                        : null}{' '}
+                    {link.support === 'original'
+                      ? 'Original part'
+                      : link.support === 'replacement'
+                        ? 'Replacement'
+                        : link.support === 'diagram'
+                          ? 'Model diagram'
+                          : link.support === 'photo-reference'
+                            ? 'Photo reference'
+                            : null}
+                    {link.numberShown ? ` · Number shown ${link.numberShown}` : ''}
+                    {link.supplierCatalogId
+                      ? ` · Supplier catalog ID ${link.supplierCatalogId}`
+                      : ''}
+                    {link.availability
+                      ? ` · ${link.availability}${link.checkedAt ? ` (checked ${link.checkedAt})` : ''}`
+                      : ''}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>

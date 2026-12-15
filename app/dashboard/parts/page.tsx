@@ -168,7 +168,14 @@ export default function PartsListPage() {
                   href={`/dashboard/parts/${row.id}`}
                   className="font-mono text-sm font-medium text-foreground underline-offset-4 hover:text-primary hover:underline"
                 >
-                  {row.part_number}
+                  <span className="block">
+                    {row.part_number || 'No part number'}
+                  </span>
+                  {row.observed_marking && row.observed_marking !== row.part_number ? (
+                    <span className="block text-xs text-muted-foreground">
+                      Marking {row.observed_marking}
+                    </span>
+                  ) : null}
                 </Link>
               ),
             },

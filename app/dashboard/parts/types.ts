@@ -12,7 +12,27 @@ export type PartFormValues = {
   unit_cost: string
   unit_price: string
   status: PartStatus
+  observed_marking: string
+  replacement_part_number: string
+  source_appliance_id: string
+  source_model_number: string
+  identification: string
+  record_compatibility: string
+  supplier_links: string
 }
+
+export type PartFieldEvidenceMap = Partial<
+  Record<
+    | 'part_number'
+    | 'name'
+    | 'description'
+    | 'brand'
+    | 'category'
+    | 'observed_marking'
+    | 'replacement_part_number',
+    'visual' | 'catalog'
+  >
+>
 
 export type PartFormFieldErrors = Partial<Record<keyof PartFormValues, string>>
 
@@ -36,6 +56,13 @@ export const initialPartFormValues: PartFormValues = {
   unit_cost: '',
   unit_price: '',
   status: 'Active',
+  observed_marking: '',
+  replacement_part_number: '',
+  source_appliance_id: '',
+  source_model_number: '',
+  identification: '',
+  record_compatibility: 'false',
+  supplier_links: '[]',
 }
 
 export const initialPartFormState: PartFormState = {

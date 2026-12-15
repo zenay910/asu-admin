@@ -158,7 +158,7 @@ export function AppliancePartCompatibilityManager({
                     <SelectContent>
                       {availableParts.map((row) => (
                         <SelectItem key={row.id} value={row.id}>
-                          {`${row.part_number} — ${row.name}`}
+                          {`${row.part_number || 'No part number'} — ${row.name}`}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -210,7 +210,7 @@ export function AppliancePartCompatibilityManager({
                   href={`/dashboard/parts/${part.id}`}
                   className="font-mono text-sm font-medium text-foreground underline-offset-4 hover:text-primary hover:underline"
                 >
-                  {part.part_number}
+                  {part.part_number || 'No part number'}
                 </Link>
                 <p className="text-foreground">{part.name}</p>
                 <p className="text-xs text-muted-foreground">

@@ -24,7 +24,7 @@ export default async function EditPartPage({
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader
         title="Edit part"
-        description={part.part_number}
+        description={part.part_number || part.observed_marking || 'No part number'}
         actions={
           <div className="flex flex-wrap gap-2">
             <Button asChild variant="outline">
@@ -42,6 +42,7 @@ export default async function EditPartPage({
           partId={part.id}
           initialValues={partToFormValues(part)}
           quantityOnHand={part.quantity_on_hand}
+          existingPhotoUrl={part.photo_url}
         />
       </div>
     </div>

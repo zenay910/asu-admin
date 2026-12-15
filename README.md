@@ -242,6 +242,60 @@ prefilled and the operator only reviews and corrects.
 There's also a `/api/suggest-set` endpoint that helps identify appliances that belong
 together as a set.
 
+## Assisted part identification
+
+From **Parts → Add part**, an operator can photograph a part or its label, type the number
+printed on the part, or both. An appliance detail page has **Add part from this appliance**,
+which carries that appliance's id and complete model number into the same form. The number on
+the part and the appliance model stay in separate fields, including leading zeros and suffixes.
+
+Photo reading uses the existing Gemini integration (`GEMINI_API_KEY`, `gemini-2.5-flash`).
+It transcribes visible markings and may suggest a component type. Unclear characters stay
+uncertain, and a logo, casting number, housing number, or supplier code is only a search clue.
+
+Lookup order:
+
+1. Previously saved part numbers, markings, and replacement numbers in inventory. A match links
+   to the existing part so stock is adjusted there. The lookup does not create a row or change
+   quantity.
+2. External catalog search, only when no inventory match exists. This uses Gemini's Google
+   Search tool on the same `GEMINI_API_KEY` and model. One grounded prompt searches the shop
+   suppliers in `lib/parts/identify/suppliers.ts`: Reliable Parts, ApplianceParts.com, Sears
+   PartsDirect, and Samsung Parts (Samsung appliances, or when the brand is not known).
+   AppliancePartsPros is a secondary source in that same prompt. eBay is a photo reference
+   only. A seller title or photo does not fill a manufacturer part number or compatibility.
+   Each returned page is fetched and read. A part number, replacement number, manufacturer, or
+   compatibility note is shown only when that page states it. The appliance's brand is not
+   copied onto the part. Up to three candidates are shown, with the page URL, why it matched,
+   and a distinguishing excerpt when the page has one.
+
+The lookup review has a **Supplier links** section. A technician chooses which pages to save,
+can paste a supplier URL, and can save a labeled search shortcut when a catalog page could not
+be verified. Shortcuts stay separate from found listings. Saved links are stored on the part
+and open again without another lookup. A lookup that finds nothing still saves the part and
+its photo.
+
+The form shows an editable preview. Catalog fields are marked **Catalog** and photo fields
+**From the photo**. Applying a suggestion changes a field the operator already filled only when
+they check **Replace**. A part can be saved with a photo and a blank part number.
+
+If `GEMINI_API_KEY` is missing or the search fails, the form and photo stay as they are and no
+sample results are invented. Manual entry keeps working. Photo reading uses the same key, so it
+is unavailable only when that key is missing; a search failure does not clear a photo that was
+already read.
+
+No separate search key is required. Google bills Grounding with Google Search on the Gemini
+project that owns `GEMINI_API_KEY` ([pricing](https://ai.google.dev/gemini-api/docs/pricing)):
+
+- Free tier: 500 grounded prompts per day, shared by Gemini 2.5 Flash and Flash-Lite.
+- Paid tier: 1,500 grounded prompts per day free, shared the same way, then **$35 per 1,000
+  grounded prompts**. Model token charges still apply on the paid tier.
+- One lookup makes one grounded prompt for the supplier list above. It does not send a separate
+  prompt per supplier. Inventory matches and pasted supplier URLs do not call search.
+
+To swap in a licensed parts catalog later, replace `lib/parts/identify/gemini-search.ts`. The
+parts form only calls `POST /api/parts/identify`.
+
 ## Google Merchant integration
 
 When an appliance is published (or sold), `lib/google-merchant.ts` can sync it to **Google
@@ -308,8 +362,9 @@ NEXT_PUBLIC_SUPABASE_URL=https://<project>.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-key>
 SUPABASE_SERVICE_ROLE_KEY=<service-role-key>   # server-only
 
-# AI
-GEMINI_API_KEY=<gemini-key>                    # server-only
+# AI (server-only). Appliance tags, part photos, and parts-catalog search.
+# Catalog search uses this key's Gemini Google Search grounding. See "Assisted part identification".
+GEMINI_API_KEY=<gemini-key>
 
 # Google Merchant (optional)
 GOOGLE_CLIENT_ID=...

@@ -137,7 +137,7 @@ function mapJobPartLine(row: Record<string, unknown>): JobPartLine | null {
   if (!partRow) return null
   return {
     ...part,
-    part_number: String(partRow.part_number),
+    part_number: partRow.part_number != null ? String(partRow.part_number) : '',
     part_name: String(partRow.name),
   }
 }

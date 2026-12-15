@@ -1,6 +1,7 @@
 import { createAppliance } from '@/lib/data/appliances'
 import { createPart } from '@/lib/data/parts'
 import { createClient } from '@/lib/supabase/server'
+import { parseSupplierLinks } from '@/lib/parts/identify/supplier-page'
 import type { Appliance, Part, PartCompatibility } from '@/lib/types/inventory'
 
 function mapCompatibility(row: Record<string, unknown>): PartCompatibility {
@@ -18,7 +19,7 @@ function mapPart(row: Record<string, unknown>): Part {
     id: String(row.id),
     created_at: String(row.created_at),
     updated_at: row.updated_at != null ? String(row.updated_at) : null,
-    part_number: String(row.part_number),
+    part_number: row.part_number != null ? String(row.part_number) : null,
     name: String(row.name),
     description: row.description != null ? String(row.description) : null,
     brand: row.brand != null ? String(row.brand) : null,
@@ -30,6 +31,16 @@ function mapPart(row: Record<string, unknown>): Part {
     unit_cost: row.unit_cost != null ? Number(row.unit_cost) : null,
     unit_price: row.unit_price != null ? Number(row.unit_price) : null,
     status: row.status as Part['status'],
+    observed_marking: row.observed_marking != null ? String(row.observed_marking) : null,
+    replacement_part_number:
+      row.replacement_part_number != null ? String(row.replacement_part_number) : null,
+    source_appliance_id:
+      row.source_appliance_id != null ? String(row.source_appliance_id) : null,
+    source_model_number:
+      row.source_model_number != null ? String(row.source_model_number) : null,
+    photo_url: row.photo_url != null ? String(row.photo_url) : null,
+    identification: null,
+    supplier_links: parseSupplierLinks(row.supplier_links),
   }
 }
 

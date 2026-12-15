@@ -1,3 +1,5 @@
+import type { SupplierLink } from '@/lib/parts/identify/types'
+
 /** Matches `appliances_lifecycle_state_check` on public.appliances */
 export type LifecycleState = 'Intake' | 'Refurbishment' | 'Listed' | 'Retired'
 
@@ -100,12 +102,31 @@ export type ApplianceDetail = {
   setMembers: ApplianceSetMemberDetail[]
 }
 
+export type PartFieldEvidence = 'visual' | 'catalog' | 'manual'
+
+/** Evidence saved with an assisted identification. Catalog fields require a fetched source. */
+export type PartIdentification = {
+  visual: {
+    markings: Array<{
+      text: string
+      kind: string
+      uncertain: boolean
+      uncertaintyNote: string | null
+    }>
+    componentType: string | null
+    componentTypeNote: string | null
+  } | null
+  acceptedSourceUrl: string | null
+  fieldEvidence: Partial<Record<string, PartFieldEvidence>>
+  compatibleModels: string[]
+}
+
 /** Row shape for public.parts */
 export type Part = {
   id: string
   created_at: string
   updated_at: string | null
-  part_number: string
+  part_number: string | null
   name: string
   description: string | null
   brand: string | null
@@ -116,6 +137,13 @@ export type Part = {
   unit_cost: number | null
   unit_price: number | null
   status: PartStatus
+  observed_marking: string | null
+  replacement_part_number: string | null
+  source_appliance_id: string | null
+  source_model_number: string | null
+  photo_url: string | null
+  identification: PartIdentification | null
+  supplier_links: SupplierLink[]
 }
 
 /** Row shape for public.part_compatibility */

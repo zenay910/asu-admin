@@ -123,7 +123,7 @@ export function RetailInvoiceForm() {
   const sortedParts = useMemo(
     () =>
       [...parts].sort((a, b) =>
-        a.part_number.localeCompare(b.part_number, undefined, {
+        (a.part_number ?? '').localeCompare(b.part_number ?? '', undefined, {
           sensitivity: 'base',
         }),
       ),
@@ -294,7 +294,7 @@ export function RetailInvoiceForm() {
                     <SelectContent>
                       {sortedParts.map((part) => (
                         <SelectItem key={part.id} value={part.id}>
-                          {`${part.part_number} — ${part.name} (${part.quantity_on_hand} on hand)`}
+                          {`${part.part_number || 'No part number'} — ${part.name} (${part.quantity_on_hand} on hand)`}
                         </SelectItem>
                       ))}
                     </SelectContent>

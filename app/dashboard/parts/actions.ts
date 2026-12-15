@@ -2,9 +2,14 @@
 
 import { revalidatePath } from 'next/cache'
 import { headers } from 'next/headers'
+import { linkPartToAppliance } from '@/lib/data/part-compatibility'
+import { updatePart } from '@/lib/data/parts'
+import { compatibilityIsSupported } from '@/lib/parts/identify/apply-fields'
+import { uploadPartPhoto } from '@/lib/parts/photo'
 import { friendlyPartDbError } from '@/lib/parts/parse-part-body'
 import { friendlyStockAdjustmentError } from '@/lib/parts/stock-errors'
-import type { PartStatus } from '@/lib/types/inventory'
+import { parseSupplierLinks } from '@/lib/parts/identify/supplier-page'
+import type { PartIdentification, PartStatus } from '@/lib/types/inventory'
 import {
   initialPartFormValues,
   type PartFormFieldErrors,
@@ -24,6 +29,13 @@ const trackedFields = [
   'unit_cost',
   'unit_price',
   'status',
+  'observed_marking',
+  'replacement_part_number',
+  'source_appliance_id',
+  'source_model_number',
+  'identification',
+  'record_compatibility',
+  'supplier_links',
 ] as const
 
 function extractValues(formData: FormData): PartFormValues {
@@ -74,9 +86,31 @@ function toFriendlyErrorMessage(message: string) {
 
 function formValuesToCreateJson(values: PartFormValues): Record<string, unknown> {
   const payload: Record<string, unknown> = {
-    part_number: values.part_number.trim(),
+    part_number: values.part_number.trim() ? values.part_number.trim() : null,
     name: values.name.trim(),
     status: values.status,
+    observed_marking: values.observed_marking.trim() ? values.observed_marking.trim() : null,
+    replacement_part_number: values.replacement_part_number.trim()
+      ? values.replacement_part_number.trim()
+      : null,
+    source_model_number: values.source_model_number.trim()
+      ? values.source_model_number.trim()
+      : null,
+    source_appliance_id: values.source_appliance_id.trim() || null,
+  }
+  if (values.identification.trim()) {
+    try {
+      payload.identification = JSON.parse(values.identification) as PartIdentification
+    } catch {
+      payload.identification = null
+    }
+  } else {
+    payload.identification = null
+  }
+  try {
+    payload.supplier_links = parseSupplierLinks(JSON.parse(values.supplier_links || '[]'))
+  } catch {
+    payload.supplier_links = []
   }
   if (values.description.trim()) payload.description = values.description.trim()
   if (values.brand.trim()) payload.brand = values.brand.trim()
@@ -175,14 +209,67 @@ export async function createPartItem(
     }
   }
 
+  const followUp = await attachPhotoAndCompatibility(partId, values, formData)
   revalidatePartPaths(partId)
   return {
     error: null,
-    success: 'Part created.',
+    success: followUp ? `Part created. ${followUp}` : 'Part created.',
     partId,
     values: initialPartFormValues,
     fieldErrors: {},
   }
+}
+
+async function attachPhotoAndCompatibility(
+  partId: string,
+  values: PartFormValues,
+  formData: FormData,
+): Promise<string | null> {
+  const notes: string[] = []
+  const photo = formData.get('part_photo')
+  if (photo instanceof File && photo.size > 0) {
+    try {
+      const photoUrl = await uploadPartPhoto(partId, photo)
+      await updatePart(partId, { photo_url: photoUrl })
+    } catch (error) {
+      notes.push(
+        error instanceof Error
+          ? error.message
+          : 'The part was saved, but the photo could not be uploaded.',
+      )
+    }
+  }
+
+  let identification: PartIdentification | null = null
+  if (values.identification.trim()) {
+    try {
+      identification = JSON.parse(values.identification) as PartIdentification
+    } catch {
+      identification = null
+    }
+  }
+  if (
+    values.record_compatibility === 'true' &&
+    values.source_appliance_id &&
+    compatibilityIsSupported(identification, values.source_model_number)
+  ) {
+    try {
+      await linkPartToAppliance(
+        partId,
+        values.source_appliance_id,
+        identification?.acceptedSourceUrl
+          ? `Catalog source: ${identification.acceptedSourceUrl}`
+          : null,
+      )
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (!message.includes('already linked')) {
+        notes.push('The part was saved, but the compatibility link was not recorded.')
+      }
+    }
+  }
+
+  return notes.length > 0 ? notes.join(' ') : null
 }
 
 export async function updatePartItem(
@@ -207,10 +294,11 @@ export async function updatePartItem(
     }
   }
 
+  const followUp = await attachPhotoAndCompatibility(partId, values, formData)
   revalidatePartPaths(partId)
   return {
     error: null,
-    success: 'Part updated.',
+    success: followUp ? `Part updated. ${followUp}` : 'Part updated.',
     partId,
     values: initialPartFormValues,
     fieldErrors: {},

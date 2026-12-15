@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
-import type { Part, PartStatus } from '@/lib/types/inventory'
+import { parseSupplierLinks } from '@/lib/parts/identify/supplier-page'
+import type { Part, PartIdentification, PartStatus } from '@/lib/types/inventory'
 import type { PartStockMovement } from '@/lib/types/operations'
 
 export type PartListFilters = {
@@ -10,7 +11,7 @@ export type PartListFilters = {
 }
 
 export type CreatePartInput = {
-  part_number: string
+  part_number?: string | null
   name: string
   description?: string | null
   brand?: string | null
@@ -21,6 +22,13 @@ export type CreatePartInput = {
   unit_cost?: number | null
   unit_price?: number | null
   status?: PartStatus
+  observed_marking?: string | null
+  replacement_part_number?: string | null
+  source_appliance_id?: string | null
+  source_model_number?: string | null
+  photo_url?: string | null
+  identification?: PartIdentification | null
+  supplier_links?: Part['supplier_links']
 }
 
 export type UpdatePartInput = Partial<CreatePartInput>
@@ -30,12 +38,35 @@ export type PartDetail = {
   stockMovements: PartStockMovement[]
 }
 
+function nullableText(value: unknown): string | null {
+  if (value == null) return null
+  const text = String(value)
+  return text.trim() ? text : null
+}
+
+function mapIdentification(value: unknown): PartIdentification | null {
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) return null
+  const row = value as Partial<PartIdentification>
+  return {
+    visual: row.visual ?? null,
+    acceptedSourceUrl:
+      typeof row.acceptedSourceUrl === 'string' ? row.acceptedSourceUrl : null,
+    fieldEvidence:
+      row.fieldEvidence != null && typeof row.fieldEvidence === 'object'
+        ? row.fieldEvidence
+        : {},
+    compatibleModels: Array.isArray(row.compatibleModels)
+      ? row.compatibleModels.filter((entry): entry is string => typeof entry === 'string')
+      : [],
+  }
+}
+
 function mapPart(row: Record<string, unknown>): Part {
   return {
     id: String(row.id),
     created_at: String(row.created_at),
     updated_at: row.updated_at != null ? String(row.updated_at) : null,
-    part_number: String(row.part_number),
+    part_number: nullableText(row.part_number),
     name: String(row.name),
     description: row.description != null ? String(row.description) : null,
     brand: row.brand != null ? String(row.brand) : null,
@@ -47,6 +78,13 @@ function mapPart(row: Record<string, unknown>): Part {
     unit_cost: row.unit_cost != null ? Number(row.unit_cost) : null,
     unit_price: row.unit_price != null ? Number(row.unit_price) : null,
     status: row.status as PartStatus,
+    observed_marking: nullableText(row.observed_marking),
+    replacement_part_number: nullableText(row.replacement_part_number),
+    source_appliance_id: nullableText(row.source_appliance_id),
+    source_model_number: nullableText(row.source_model_number),
+    photo_url: nullableText(row.photo_url),
+    identification: mapIdentification(row.identification),
+    supplier_links: parseSupplierLinks(row.supplier_links),
   }
 }
 
@@ -111,6 +149,66 @@ export async function getPartById(id: string): Promise<Part | null> {
   return mapPart(data as Record<string, unknown>)
 }
 
+const VERIFIED_IDENTIFIER_COLUMNS = [
+  'part_number',
+  'observed_marking',
+  'replacement_part_number',
+] as const
+
+function ilikeExact(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_')
+}
+
+export async function findPartsByVerifiedIdentifiers(identifiers: string[]): Promise<
+  Array<{
+    part: Part
+    matchedOn: (typeof VERIFIED_IDENTIFIER_COLUMNS)[number]
+    matchedIdentifier: string
+  }>
+> {
+  const unique = identifiers
+    .map((value) => value.trim())
+    .filter(
+      (value, index, all) =>
+        value &&
+        all.findIndex((item) => item.toLowerCase() === value.toLowerCase()) === index,
+    )
+  if (unique.length === 0) return []
+
+  const supabase = await createClient()
+  const matches: Array<{
+    part: Part
+    matchedOn: (typeof VERIFIED_IDENTIFIER_COLUMNS)[number]
+    matchedIdentifier: string
+  }> = []
+  const seen = new Set<string>()
+
+  for (const identifier of unique) {
+    for (const column of VERIFIED_IDENTIFIER_COLUMNS) {
+      const { data, error } = await supabase
+        .from('parts')
+        .select('*')
+        .ilike(column, ilikeExact(identifier))
+      throwOnError(error, 'Failed to search parts by identifier')
+      for (const row of data ?? []) {
+        const part = mapPart(row as Record<string, unknown>)
+        const stored =
+          column === 'part_number'
+            ? part.part_number
+            : column === 'observed_marking'
+              ? part.observed_marking
+              : part.replacement_part_number
+        if (!stored || stored.toLowerCase() !== identifier.toLowerCase()) continue
+        if (seen.has(part.id)) continue
+        seen.add(part.id)
+        matches.push({ part, matchedOn: column, matchedIdentifier: stored })
+      }
+    }
+  }
+
+  return matches
+}
+
 export async function listPartStockMovements(
   partId: string,
 ): Promise<PartStockMovement[]> {
@@ -137,7 +235,7 @@ export async function getPartDetailById(id: string): Promise<PartDetail | null> 
 export async function createPart(input: CreatePartInput): Promise<Part> {
   const supabase = await createClient()
   const payload = {
-    part_number: input.part_number,
+    part_number: input.part_number?.trim() ? input.part_number.trim() : null,
     name: input.name,
     description: input.description ?? null,
     brand: input.brand ?? null,
@@ -148,6 +246,13 @@ export async function createPart(input: CreatePartInput): Promise<Part> {
     unit_cost: input.unit_cost ?? null,
     unit_price: input.unit_price ?? null,
     status: input.status ?? 'Active',
+    observed_marking: input.observed_marking ?? null,
+    replacement_part_number: input.replacement_part_number ?? null,
+    source_appliance_id: input.source_appliance_id ?? null,
+    source_model_number: input.source_model_number ?? null,
+    photo_url: input.photo_url ?? null,
+    identification: input.identification ?? null,
+    supplier_links: input.supplier_links ?? [],
   }
 
   const { data, error } = await supabase
