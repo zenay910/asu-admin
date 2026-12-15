@@ -1,6 +1,6 @@
 'use client'
 
-import { useActionState, useMemo, useRef, useState } from 'react'
+import { useActionState, useEffect, useMemo, useRef, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { useFormStatus } from 'react-dom'
@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { PendingImageReorderList } from '@/components/pending-image-reorder-list'
+import { useScrollToFormBanner } from '@/lib/hooks/use-scroll-to-form-banner'
 import { compressImagesForUpload } from '@/lib/images/compress'
 import { useAppliances } from '@/lib/hooks/use-appliances'
 import type { ApplianceListRow } from '@/lib/hooks/use-appliances'
@@ -56,6 +58,26 @@ export default function SetInventoryForm() {
   const [clientError, setClientError] = useState<string | null>(null)
   const [imageFiles, setImageFiles] = useState<File[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const statusBannerRef = useScrollToFormBanner(
+    Boolean(state.error || state.success || clientError),
+  )
+
+  useEffect(() => {
+    if (!state.success) return
+    setTitle('')
+    setDescriptionLong('')
+    setFeatures('')
+    setBrand('')
+    setColor('')
+    setSelectedIds([])
+    setSearch('')
+    setSuggestError(null)
+    setClientError(null)
+    setImageFiles([])
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
+    }
+  }, [state.success])
 
   const availableAppliances = useMemo(
     () => appliances.filter((row) => row.unit_type !== 'Set'),
@@ -190,39 +212,45 @@ export default function SetInventoryForm() {
 
   return (
     <form action={handleFormAction} className="space-y-5">
-      {state.error ? (
-        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
-          {state.error}
-        </div>
-      ) : null}
+      <div
+        ref={statusBannerRef}
+        tabIndex={-1}
+        className="space-y-2 outline-none"
+      >
+        {state.error ? (
+          <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
+            {state.error}
+          </div>
+        ) : null}
 
-      {clientError ? (
-        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
-          {clientError}
-        </div>
-      ) : null}
+        {clientError ? (
+          <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
+            {clientError}
+          </div>
+        ) : null}
 
-      {state.success ? (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900/40 dark:bg-emerald-950/40 dark:text-emerald-300 space-y-2">
-          <p>{state.success}</p>
-          {state.createdApplianceId ? (
-            <div className="flex flex-wrap gap-3 text-sm font-medium">
-              <Link
-                href={`/dashboard/inventory/${state.createdApplianceId}`}
-                className="underline underline-offset-2"
-              >
-                View set
-              </Link>
-              <Link
-                href="/dashboard/inventory/view"
-                className="underline underline-offset-2"
-              >
-                Open inventory list
-              </Link>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+        {state.success ? (
+          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900/40 dark:bg-emerald-950/40 dark:text-emerald-300 space-y-2">
+            <p>{state.success}</p>
+            {state.createdApplianceId ? (
+              <div className="flex flex-wrap gap-3 text-sm font-medium">
+                <Link
+                  href={`/dashboard/inventory/${state.createdApplianceId}`}
+                  className="underline underline-offset-2"
+                >
+                  View set
+                </Link>
+                <Link
+                  href="/dashboard/inventory/view"
+                  className="underline underline-offset-2"
+                >
+                  Open inventory list
+                </Link>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
 
       <div className="space-y-4 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900/50 p-4">
         <div>
@@ -463,18 +491,18 @@ export default function SetInventoryForm() {
           multiple
           onChange={handleImageSelect}
         />
-        {imageFiles.length > 0 ? (
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-sm text-muted-foreground">
-              {imageFiles.length} photo(s) will upload when you save.
-            </p>
-            <Button type="button" variant="ghost" size="sm" onClick={handleClearImages}>
-              Clear images
-            </Button>
-          </div>
-        ) : (
+        <PendingImageReorderList
+          files={imageFiles}
+          onChange={setImageFiles}
+          onClearAll={handleClearImages}
+        />
+        {imageFiles.length === 0 ? (
           <p className="text-xs text-muted-foreground">
             Add photos of the machines together or the full set listing.
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Photos upload in this order when you save.
           </p>
         )}
       </div>

@@ -1,14 +1,18 @@
 'use client'
 
-import { useActionState, useRef, useState, useTransition } from 'react'
+import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { useFormStatus } from 'react-dom'
 import { useRouter } from 'next/navigation'
-import Image from 'next/image'
 import { toast } from 'sonner'
+import {
+  ApplianceImageSequenceEditor,
+  type ApplianceImageSequenceItem,
+} from '@/components/appliance-image-sequence-editor'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { useScrollToFormBanner } from '@/lib/hooks/use-scroll-to-form-banner'
 import { compressImagesForUpload } from '@/lib/images/compress'
 import type { LifecycleState } from '@/lib/types/inventory'
 import {
@@ -39,6 +43,18 @@ type InitialAppliance = {
   features: string
   description_long: string | null
   appliance_images?: Array<{ id: string; photo_url: string }>
+}
+
+function toInitialImageSequence(
+  appliance?: InitialAppliance,
+): ApplianceImageSequenceItem[] {
+  return (
+    appliance?.appliance_images?.map((img) => ({
+      kind: 'existing',
+      id: img.id,
+      url: img.photo_url,
+    })) ?? []
+  )
 }
 
 function toInitialValues(appliance?: InitialAppliance): InventoryFormValues {
@@ -131,38 +147,53 @@ export default function EditInventoryForm({
       values: initialValues,
     },
   )
-  const [imageFiles, setImageFiles] = useState<File[]>([])
-  const [existingImages, setExistingImages] = useState<
-    Array<{ id: string; url: string }>
-  >(
-    () =>
-      initialAppliance?.appliance_images?.map((img) => ({
-        id: img.id,
-        url: img.photo_url,
-      })) ?? [],
+  const initialImageSequence = useMemo(
+    () => toInitialImageSequence(initialAppliance),
+    [initialAppliance],
   )
+  const [imageSequence, setImageSequence] =
+    useState<ApplianceImageSequenceItem[]>(initialImageSequence)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [removingImageId, setRemovingImageId] = useState<string | null>(null)
   const [, startRemoveTransition] = useTransition()
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const statusBannerRef = useScrollToFormBanner(
+    Boolean(state.error || state.success || uploadError),
+  )
+
+  useEffect(() => {
+    setImageSequence(initialImageSequence)
+  }, [initialImageSequence])
+
+  useEffect(() => {
+    if (!state.success) return
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
+    }
+    setImageSequence((prev) =>
+      prev.filter((item) => item.kind === 'existing'),
+    )
+    router.refresh()
+  }, [state.success, router])
 
   const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.currentTarget.files || [])
     setUploadError(null)
-    if (files.length === 0) {
-      setImageFiles([])
-      return
-    }
+    if (files.length === 0) return
+
     try {
       const compressed = await compressImagesForUpload(files)
-      setImageFiles(compressed)
+      setImageSequence((prev) => [
+        ...prev,
+        ...compressed.map((file) => ({ kind: 'new' as const, file })),
+      ])
     } catch {
-      setImageFiles(files)
+      setImageSequence((prev) => [
+        ...prev,
+        ...files.map((file) => ({ kind: 'new' as const, file })),
+      ])
     }
-  }
 
-  const handleClearImages = () => {
-    setImageFiles([])
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
     }
@@ -174,7 +205,11 @@ export default function EditInventoryForm({
     startRemoveTransition(async () => {
       try {
         await removeApplianceImage(imageId)
-        setExistingImages((prev) => prev.filter((img) => img.id !== imageId))
+        setImageSequence((prev) =>
+          prev.filter(
+            (item) => !(item.kind === 'existing' && item.id === imageId),
+          ),
+        )
         toast.success('Image removed')
         router.refresh()
       } catch (error) {
@@ -190,9 +225,23 @@ export default function EditInventoryForm({
 
   const handleFormAction = async (formData: FormData) => {
     formData.delete('images')
-    for (const file of imageFiles) {
+    formData.delete('imageOrder')
+
+    const newFiles: File[] = []
+    for (const item of imageSequence) {
+      if (item.kind === 'existing') {
+        formData.append('imageOrder', `existing:${item.id}`)
+      } else {
+        const fileIndex = newFiles.length
+        newFiles.push(item.file)
+        formData.append('imageOrder', `new:${fileIndex}`)
+      }
+    }
+
+    for (const file of newFiles) {
       formData.append('images', file)
     }
+
     formAction(formData)
   }
 
@@ -200,23 +249,29 @@ export default function EditInventoryForm({
 
   return (
     <form action={handleFormAction} className="space-y-5">
-      {state.error ? (
-        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
-          {state.error}
-        </div>
-      ) : null}
+      <div
+        ref={statusBannerRef}
+        tabIndex={-1}
+        className="space-y-2 outline-none"
+      >
+        {state.error ? (
+          <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
+            {state.error}
+          </div>
+        ) : null}
 
-      {uploadError ? (
-        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
-          {uploadError}
-        </div>
-      ) : null}
+        {uploadError ? (
+          <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
+            {uploadError}
+          </div>
+        ) : null}
 
-      {state.success ? (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900/40 dark:bg-emerald-950/40 dark:text-emerald-300">
-          {state.success}
-        </div>
-      ) : null}
+        {state.success ? (
+          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900/40 dark:bg-emerald-950/40 dark:text-emerald-300">
+            {state.success}
+          </div>
+        ) : null}
+      </div>
 
       <div className="space-y-2">
         <Label htmlFor="title">Title</Label>
@@ -474,61 +529,25 @@ export default function EditInventoryForm({
 
       <div className="space-y-2">
         <Label>Images</Label>
-
-        {existingImages.length > 0 ? (
-          <div className="space-y-2">
-            <p className="text-sm font-medium text-muted-foreground">
-              Current images ({existingImages.length})
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {existingImages.map((img) => (
-                <div
-                  key={img.id}
-                  className="relative inline-block overflow-hidden rounded-md border border-border"
-                >
-                  <Image
-                    src={img.url}
-                    alt="Appliance"
-                    width={80}
-                    height={80}
-                    unoptimized
-                    className="h-20 w-20 object-cover"
-                  />
-                  <Button
-                    type="button"
-                    onClick={() => handleRemoveExistingImage(img.id)}
-                    variant="destructive"
-                    size="sm"
-                    disabled={removingImageId === img.id}
-                    className="absolute right-0 top-0 h-6 rounded-none rounded-bl-md px-2 text-xs"
-                  >
-                    ×
-                  </Button>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        <div className="flex flex-wrap gap-2">
-          <Input
-            ref={fileInputRef}
-            id="images"
-            type="file"
-            accept="image/*"
-            multiple
-            onChange={handleImageSelect}
-          />
-          {imageFiles.length > 0 ? (
-            <Button type="button" variant="ghost" size="sm" onClick={handleClearImages}>
-              Clear selection ({imageFiles.length})
-            </Button>
-          ) : null}
-        </div>
         <p className="text-xs text-muted-foreground">
-          New photos upload when you save. Removed photos are deleted from both
-          tables and storage.
+          First photo is the inventory list cover. Reorder below or add more
+          photos. Removed saved photos are deleted from storage when you remove
+          them.
         </p>
+        <ApplianceImageSequenceEditor
+          items={imageSequence}
+          onChange={setImageSequence}
+          onRemoveExisting={handleRemoveExistingImage}
+          removingImageId={removingImageId}
+        />
+        <Input
+          ref={fileInputRef}
+          id="images"
+          type="file"
+          accept="image/*"
+          multiple
+          onChange={handleImageSelect}
+        />
       </div>
 
       <div className="flex flex-wrap items-center gap-3 pt-2">

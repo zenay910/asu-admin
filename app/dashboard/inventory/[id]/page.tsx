@@ -1,5 +1,6 @@
 import Image from 'next/image'
 import Link from 'next/link'
+import { ApplianceImageGallery } from '@/components/appliance-image-gallery'
 import { notFound } from 'next/navigation'
 import { AppliancePartCompatibilityManager } from '@/components/appliance-part-compatibility-manager'
 import { ApplianceLifecycleControls } from '@/components/appliance-lifecycle-controls'
@@ -184,29 +185,13 @@ export default async function ApplianceDetailPage({ params }: PageProps) {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {images.length === 0 ? (
-              <p className="text-sm text-muted-foreground">—</p>
-            ) : (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {images.map((image) => (
-                  <a
-                    key={image.id}
-                    href={image.photo_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="block overflow-hidden rounded-md border border-border bg-muted transition-shadow hover:shadow-md"
-                  >
-                    <Image
-                      src={image.photo_url}
-                      alt={`${appliance.title} photo`}
-                      width={320}
-                      height={320}
-                      className="aspect-square w-full object-cover"
-                    />
-                  </a>
-                ))}
-              </div>
-            )}
+            <ApplianceImageGallery
+              images={images.map((image) => ({
+                id: image.id,
+                photo_url: image.photo_url,
+              }))}
+              alt={appliance.title || appliance.model_number || 'Appliance'}
+            />
           </CardContent>
         </Card>
 

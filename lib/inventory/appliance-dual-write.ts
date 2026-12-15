@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import {
   buildProductPayload,
   collectImages,
+  getImageOrderTokens,
   getPreUploadedImageUrls,
   uploadImageToStorage,
 } from '@/app/dashboard/inventory/new/form_import.mjs'
@@ -159,7 +160,6 @@ async function syncImagesFromForm(
       supabase,
       imagesToUpload[index],
       applianceId,
-      sortOrder,
     )
     await insertMirroredImageRows(supabase, applianceId, url, sortOrder)
     sortOrder += 1
@@ -171,6 +171,80 @@ async function syncImagesFromForm(
     await insertMirroredImageRows(supabase, applianceId, url.trim(), sortOrder)
     sortOrder += 1
     uploaded += 1
+  }
+
+  return uploaded
+}
+
+async function applyImageOrderFromForm(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  formInput: FormData,
+  applianceId: string,
+): Promise<number> {
+  const tokens = getImageOrderTokens(formInput)
+  if (tokens.length === 0) {
+    return syncImagesFromForm(supabase, formInput, applianceId)
+  }
+
+  const imagesToUpload = await collectImages(formInput)
+  const newUrlByIndex = new Map<number, string>()
+  let uploaded = 0
+
+  for (let index = 0; index < imagesToUpload.length; index += 1) {
+    const url = await uploadImageToStorage(
+      supabase,
+      imagesToUpload[index],
+      applianceId,
+    )
+    newUrlByIndex.set(index, url)
+    uploaded += 1
+  }
+
+  type OrderItem =
+    | { kind: 'existing'; id: string }
+    | { kind: 'new'; url: string }
+
+  const items: OrderItem[] = []
+
+  for (const token of tokens) {
+    if (token.startsWith('existing:')) {
+      const id = token.slice('existing:'.length).trim()
+      if (!id) {
+        throw new Error('Invalid existing image id in image order.')
+      }
+      items.push({ kind: 'existing', id })
+      continue
+    }
+    if (token.startsWith('new:')) {
+      const fileIndex = Number.parseInt(token.slice('new:'.length), 10)
+      if (!Number.isFinite(fileIndex) || fileIndex < 0) {
+        throw new Error('Invalid new image index in image order.')
+      }
+      const url = newUrlByIndex.get(fileIndex)
+      if (!url) {
+        throw new Error('New image index does not match uploaded files.')
+      }
+      items.push({ kind: 'new', url })
+      continue
+    }
+    throw new Error(`Unrecognized image order token: ${token}`)
+  }
+
+  for (let sortOrder = 0; sortOrder < items.length; sortOrder += 1) {
+    const item = items[sortOrder]
+    if (item.kind === 'existing') {
+      const { error } = await supabase
+        .from('appliance_images')
+        .update({ sort_order: sortOrder })
+        .eq('id', item.id)
+        .eq('appliance_id', applianceId)
+      if (error) {
+        throw new Error(`Failed to update image order: ${error.message}`)
+      }
+      continue
+    }
+
+    await insertMirroredImageRows(supabase, applianceId, item.url, sortOrder)
   }
 
   return uploaded
@@ -284,7 +358,11 @@ export async function updateApplianceDualWrite(
   )
 
   await updateProductMirror(supabase, appliance)
-  const uploadedImages = await syncImagesFromForm(supabase, formData, applianceId)
+  const uploadedImages = await applyImageOrderFromForm(
+    supabase,
+    formData,
+    applianceId,
+  )
 
   revalidateInventoryPaths(applianceId)
   return { uploadedImages }

@@ -162,16 +162,37 @@ async function collectImages(formInput, explicitImages = []) {
   return images.filter((img) => img?.name && img?.data);
 }
 
-async function uploadImageToStorage(supabase, file, productId, index) {
+async function nextStorageObjectName(supabase, productId, ext) {
+  const folder = `${productId}/original`;
+  const { data: listed, error: listError } = await supabase.storage
+    .from(BUCKET)
+    .list(folder);
+
+  if (listError) {
+    throw new Error(`Storage list failed: ${listError.message}`);
+  }
+
+  const used = new Set((listed || []).map((entry) => entry.name));
+  for (let n = 1; n < 1000; n += 1) {
+    const storageName = `${String(n).padStart(3, '0')}.${ext}`;
+    if (!used.has(storageName)) {
+      return storageName;
+    }
+  }
+
+  throw new Error(`Too many images in storage for product ${productId}`);
+}
+
+async function uploadImageToStorage(supabase, file, productId) {
   const ext = String(file.name || '').split('.').pop()?.toLowerCase() || 'jpg';
-  const storageName = `${String(index + 1).padStart(3, '0')}.${ext}`;
+  const storageName = await nextStorageObjectName(supabase, productId, ext);
   const objectPath = `${productId}/original/${storageName}`;
 
   const { error: uploadError } = await supabase.storage
     .from(BUCKET)
     .upload(objectPath, file.data, {
       cacheControl: '3600',
-      upsert: true,
+      upsert: false,
       contentType: file.contentType || file.data?.type || 'application/octet-stream',
     });
 
@@ -181,6 +202,21 @@ async function uploadImageToStorage(supabase, file, productId, index) {
 
   const { data } = supabase.storage.from(BUCKET).getPublicUrl(objectPath);
   return data.publicUrl;
+}
+
+function getImageOrderTokens(formInput) {
+  if (!isFormData(formInput)) return [];
+  try {
+    if (typeof formInput.getAll === 'function') {
+      return formInput
+        .getAll('imageOrder')
+        .map((value) => (typeof value === 'string' ? value : String(value)))
+        .filter((token) => token.trim());
+    }
+  } catch {
+    return [];
+  }
+  return [];
 }
 
 function buildProductPayload(formInput) {
@@ -300,7 +336,7 @@ export async function importProductFromForm(formInput, productIdOverride, preUpl
   let uploadedImages = 0;
 
   for (let index = 0; index < imagesToUpload.length; index += 1) {
-    const url = await uploadImageToStorage(supabase, imagesToUpload[index], productId, index);
+    const url = await uploadImageToStorage(supabase, imagesToUpload[index], productId);
 
     const { error: imageRowError } = await supabase
       .from('product_images')
@@ -362,6 +398,7 @@ export async function importProductsFromRows(rows, options = {}) {
 export {
   buildProductPayload,
   collectImages,
+  getImageOrderTokens,
   getPreUploadedImageUrls,
   uploadImageToStorage,
 };

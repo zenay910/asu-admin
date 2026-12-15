@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { PendingImageReorderList } from "@/components/pending-image-reorder-list";
+import { useScrollToFormBanner } from "@/lib/hooks/use-scroll-to-form-banner";
 import { compressImagesForUpload } from "@/lib/images/compress";
 import { createInventoryItem } from "./actions";
 import { initialInventoryFormState } from "./types";
@@ -132,6 +134,10 @@ export default function InventoryForm() {
   // Images are submitted with the form and uploaded after the appliance is created.
   const [imageFiles, setImageFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const statusBannerRef = useScrollToFormBanner(
+    Boolean(state.error || state.success),
+  );
 
   const switchToImageMode = () => {
     setScanMode("image");
@@ -259,10 +265,21 @@ export default function InventoryForm() {
 
   useEffect(() => {
     if (!state.success) return;
+    setAiValues(emptyAiValues);
+    setScanMode("image");
+    setTagFile(null);
+    setTagPreview(null);
+    setManualModelNumber("");
+    setExtractError(null);
+    setExtractSuccess(false);
     setImageFiles([]);
+    if (tagInputRef.current) {
+      tagInputRef.current.value = "";
+    }
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
+    formRef.current?.reset();
   }, [state.success]);
 
   // ── Form submit: inject AI values + image URLs into FormData
@@ -281,34 +298,40 @@ export default function InventoryForm() {
   };
 
   return (
-    <form action={handleFormAction} className="space-y-5">
+    <form ref={formRef} action={handleFormAction} className="space-y-5">
       {/* ── Server action errors / success ── */}
-      {state.error && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
-          {state.error}
-        </div>
-      )}
-      {state.success && (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900/40 dark:bg-emerald-950/40 dark:text-emerald-300 space-y-2">
-          <p>{state.success}</p>
-          {state.createdApplianceId ? (
-            <div className="flex flex-wrap gap-3 text-sm font-medium">
-              <Link
-                href={`/dashboard/inventory/${state.createdApplianceId}`}
-                className="underline underline-offset-2"
-              >
-                View appliance
-              </Link>
-              <Link
-                href="/dashboard/inventory/view"
-                className="underline underline-offset-2"
-              >
-                Open inventory list
-              </Link>
-            </div>
-          ) : null}
-        </div>
-      )}
+      <div
+        ref={statusBannerRef}
+        tabIndex={-1}
+        className="space-y-2 outline-none"
+      >
+        {state.error ? (
+          <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
+            {state.error}
+          </div>
+        ) : null}
+        {state.success ? (
+          <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900/40 dark:bg-emerald-950/40 dark:text-emerald-300 space-y-2">
+            <p>{state.success}</p>
+            {state.createdApplianceId ? (
+              <div className="flex flex-wrap gap-3 text-sm font-medium">
+                <Link
+                  href={`/dashboard/inventory/${state.createdApplianceId}`}
+                  className="underline underline-offset-2"
+                >
+                  View appliance
+                </Link>
+                <Link
+                  href="/dashboard/inventory/view"
+                  className="underline underline-offset-2"
+                >
+                  Open inventory list
+                </Link>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
 
       {/* ── AI Tag Scanner ── */}
       <div className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900/50 p-4 space-y-3">
@@ -714,28 +737,16 @@ export default function InventoryForm() {
             onChange={handleImageSelect}
           />
         </div>
-        {imageFiles.length > 0 && (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
-                Selected images ({imageFiles.length}) will upload when you save.
-              </p>
-              <Button type="button" variant="ghost" size="sm" onClick={handleClearImages}>
-                Clear images
-              </Button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {imageFiles.map((file, index) => (
-                <div
-                  key={`${file.name}-${file.size}-${index}`}
-                  className="inline-flex items-center gap-2 rounded-md border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
-                >
-                  <span className="max-w-[16rem] truncate">{file.name}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        <PendingImageReorderList
+          files={imageFiles}
+          onChange={setImageFiles}
+          onClearAll={handleClearImages}
+        />
+        {imageFiles.length > 0 ? (
+          <p className="text-xs text-muted-foreground">
+            Photos upload in this order when you save.
+          </p>
+        ) : null}
       </div>
 
       {/* ── Submit ── */}

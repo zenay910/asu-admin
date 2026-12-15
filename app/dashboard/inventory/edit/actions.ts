@@ -112,11 +112,16 @@ export async function updateInventoryItem(
       formData,
     )
 
+    const successMessage =
+      uploadedImages > 0
+        ? `Appliance updated with ${uploadedImages} new image(s).`
+        : 'Appliance saved.'
+
     return {
       error: null,
-      success: `Appliance updated with ${uploadedImages} new image(s).`,
+      success: successMessage,
       createdApplianceId: null,
-      values: initialInventoryFormValues,
+      values,
       fieldErrors: {},
     }
   } catch (error) {
