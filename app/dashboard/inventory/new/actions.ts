@@ -95,11 +95,46 @@ function toFriendlyErrorMessage(message: string) {
   return message
 }
 
+function rejectCreate(
+  values: ReturnType<typeof extractValues>,
+  message: string,
+): InventoryFormState {
+  return {
+    error: message,
+    success: null,
+    createdApplianceId: null,
+    values,
+    fieldErrors: {},
+  }
+}
+
 export async function createInventoryItem(
   _prevState: InventoryFormState,
   formData: FormData
 ): Promise<InventoryFormState> {
   const values = extractValues(formData)
+
+  const unitTypeRaw = formData.get('unit_type')
+  const unitType =
+    typeof unitTypeRaw === 'string' ? unitTypeRaw.trim() : ''
+  if (unitType === 'Set') {
+    return rejectCreate(values, 'Only individual appliances can be added here.')
+  }
+  formData.set('unit_type', 'Individual')
+
+  const listingActionRaw = formData.get('listing_action')
+  const listingAction =
+    typeof listingActionRaw === 'string' ? listingActionRaw.trim() : ''
+  if (!listingAction || listingAction === 'draft') {
+    formData.set('status', 'Draft')
+  } else if (listingAction === 'publish') {
+    formData.set('status', 'Published')
+  } else {
+    return rejectCreate(
+      values,
+      'Save as draft or publish. Other statuses are not accepted on this form.',
+    )
+  }
 
   if (process.env.NODE_ENV !== 'production') {
     const images = formData.getAll('images')
@@ -110,12 +145,17 @@ export async function createInventoryItem(
   }
 
   try {
-    const { applianceId, uploadedImages } =
-      await createApplianceDualWrite(formData)
+    const { applianceId, uploadedImages, status } =
+      await createApplianceDualWrite(formData, { lifecycle_state: 'Listed' })
+
+    const successMessage =
+      status === 'Published'
+        ? `Published with ${uploadedImages} image(s).`
+        : `Saved as draft with ${uploadedImages} image(s).`
 
     return {
       error: null,
-      success: `Appliance created with ${uploadedImages} image(s).`,
+      success: successMessage,
       createdApplianceId: applianceId,
       values: initialInventoryFormValues,
       fieldErrors: {},

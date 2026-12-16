@@ -14,7 +14,8 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { useScrollToFormBanner } from '@/lib/hooks/use-scroll-to-form-banner'
 import { compressImagesForUpload } from '@/lib/images/compress'
-import type { LifecycleState } from '@/lib/types/inventory'
+import { isShowroomListing } from '@/lib/inventory/lifecycle'
+import type { ApplianceStatus, LifecycleState } from '@/lib/types/inventory'
 import {
   removeApplianceImage,
   updateInventoryItem,
@@ -118,13 +119,63 @@ function clearFieldValidity(e: React.FormEvent<HTMLInputElement>) {
   e.currentTarget.setCustomValidity('')
 }
 
-function SubmitButton() {
+function LegacySubmitButton() {
   const { pending } = useFormStatus()
 
   return (
     <Button type="submit" disabled={pending}>
       {pending ? 'Updating...' : 'Save changes'}
     </Button>
+  )
+}
+
+function ShowroomListingSubmitActions({
+  listingStatus,
+}: {
+  listingStatus: ApplianceStatus | null
+}) {
+  const { pending } = useFormStatus()
+
+  return (
+    <>
+      <Button
+        type="submit"
+        name="listing_action"
+        value="save"
+        disabled={pending}
+      >
+        {pending ? 'Updating...' : 'Save changes'}
+      </Button>
+      {listingStatus === 'Draft' ? (
+        <Button
+          type="submit"
+          name="listing_action"
+          value="publish"
+          disabled={pending}
+        >
+          {pending ? 'Updating...' : 'Publish listing'}
+        </Button>
+      ) : null}
+      {listingStatus === 'Published' ? (
+        <Button
+          type="submit"
+          name="listing_action"
+          value="unpublish"
+          disabled={pending}
+        >
+          {pending ? 'Updating...' : 'Unpublish'}
+        </Button>
+      ) : null}
+      <Button
+        type="submit"
+        name="listing_action"
+        value="archive"
+        variant="outline"
+        disabled={pending}
+      >
+        {pending ? 'Updating...' : 'Archive'}
+      </Button>
+    </>
   )
 }
 
@@ -246,6 +297,8 @@ export default function EditInventoryForm({
   }
 
   const canPublish = lifecycleState === 'Listed'
+  const listingStatus = (initialAppliance?.status as ApplianceStatus | null) ?? 'Draft'
+  const showroomListing = isShowroomListing(lifecycleState, listingStatus)
 
   return (
     <form action={handleFormAction} className="space-y-5">
@@ -387,7 +440,20 @@ export default function EditInventoryForm({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {showroomListing ? (
+        <div className="space-y-1">
+          <Label>Listing status</Label>
+          <p className="text-sm text-foreground">{listingStatus}</p>
+        </div>
+      ) : null}
+
+      <div
+        className={
+          showroomListing
+            ? 'grid grid-cols-1 sm:grid-cols-2 gap-4'
+            : 'grid grid-cols-1 sm:grid-cols-3 gap-4'
+        }
+      >
         <div className="space-y-2">
           <Label htmlFor="condition">Condition</Label>
           <Input
@@ -406,28 +472,30 @@ export default function EditInventoryForm({
           </datalist>
         </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="status">Status</Label>
-          <Input
-            id="status"
-            name="status"
-            list="status-options"
-            defaultValue={state.values.status}
-            aria-invalid={Boolean(state.fieldErrors.status)}
-          />
-          <FieldError message={state.fieldErrors.status} />
-          {!canPublish ? (
-            <p className="text-xs text-muted-foreground">
-              Published is available only when lifecycle is Listed.
-            </p>
-          ) : null}
-          <datalist id="status-options">
-            <option value="Draft" />
-            {canPublish ? <option value="Published" /> : null}
-            <option value="Archived" />
-            <option value="Sold" />
-          </datalist>
-        </div>
+        {!showroomListing ? (
+          <div className="space-y-2">
+            <Label htmlFor="status">Status</Label>
+            <Input
+              id="status"
+              name="status"
+              list="status-options"
+              defaultValue={state.values.status}
+              aria-invalid={Boolean(state.fieldErrors.status)}
+            />
+            <FieldError message={state.fieldErrors.status} />
+            {!canPublish ? (
+              <p className="text-xs text-muted-foreground">
+                Published is available only when lifecycle is Listed.
+              </p>
+            ) : null}
+            <datalist id="status-options">
+              <option value="Draft" />
+              {canPublish ? <option value="Published" /> : null}
+              <option value="Archived" />
+              <option value="Sold" />
+            </datalist>
+          </div>
+        ) : null}
 
         <div className="space-y-2">
           <Label htmlFor="price">Price</Label>
@@ -551,7 +619,11 @@ export default function EditInventoryForm({
       </div>
 
       <div className="flex flex-wrap items-center gap-3 pt-2">
-        <SubmitButton />
+        {showroomListing ? (
+          <ShowroomListingSubmitActions listingStatus={listingStatus} />
+        ) : (
+          <LegacySubmitButton />
+        )}
         <Button type="button" variant="outline" onClick={() => router.back()}>
           Cancel
         </Button>

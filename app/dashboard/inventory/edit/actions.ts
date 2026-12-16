@@ -1,5 +1,7 @@
 'use server'
 
+import { getApplianceById } from '@/lib/data/appliances'
+import { getRefurbishmentByAppliance } from '@/lib/data/refurbishments'
 import {
   deleteApplianceDualWrite,
   removeApplianceImageDualWrite,
@@ -99,12 +101,130 @@ function toFriendlyErrorMessage(message: string) {
   return message
 }
 
+function rejectUpdate(
+  values: ReturnType<typeof extractValues>,
+  message: string,
+): InventoryFormState {
+  return {
+    error: message,
+    success: null,
+    createdApplianceId: null,
+    values,
+    fieldErrors: {},
+  }
+}
+
+function successMessageForListingAction(
+  listingAction: string,
+  uploadedImages: number,
+): string {
+  const imageSuffix =
+    uploadedImages > 0 ? ` with ${uploadedImages} new image(s).` : '.'
+
+  switch (listingAction) {
+    case 'save':
+      return `Saved${imageSuffix}`
+    case 'publish':
+      return `Published${imageSuffix}`
+    case 'unpublish':
+      return `Unpublished. The listing is a draft${imageSuffix}`
+    case 'archive':
+      return `Archived${imageSuffix}`
+    default:
+      return uploadedImages > 0
+        ? `Appliance updated with ${uploadedImages} new image(s).`
+        : 'Appliance saved.'
+  }
+}
+
+async function applyListingActionToForm(
+  formData: FormData,
+  applianceId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const existing = await getApplianceById(applianceId)
+  if (!existing) {
+    return { ok: false, error: 'Appliance not found.' }
+  }
+
+  const listingActionRaw = formData.get('listing_action')
+  const listingAction =
+    typeof listingActionRaw === 'string' ? listingActionRaw.trim() : ''
+
+  if (listingAction === 'save') {
+    formData.set('status', existing.status ?? 'Draft')
+    return { ok: true }
+  }
+
+  if (listingAction === 'publish') {
+    if (existing.status === 'Sold') {
+      return { ok: false, error: 'Sold appliances cannot be published.' }
+    }
+    if (existing.status === 'Archived') {
+      return {
+        ok: false,
+        error: 'Archived appliances cannot be published here.',
+      }
+    }
+    if (existing.lifecycle_state !== 'Listed') {
+      return { ok: false, error: 'This appliance can no longer be published.' }
+    }
+
+    const refurbishment = await getRefurbishmentByAppliance(applianceId)
+    if (refurbishment && refurbishment.status !== 'completed') {
+      return {
+        ok: false,
+        error: 'This appliance is still in repair and cannot be published.',
+      }
+    }
+
+    formData.set('status', 'Published')
+    return { ok: true }
+  }
+
+  if (listingAction === 'unpublish') {
+    if (
+      existing.lifecycle_state !== 'Listed' ||
+      existing.status !== 'Published'
+    ) {
+      return {
+        ok: false,
+        error: 'This appliance can no longer be unpublished.',
+      }
+    }
+    formData.set('status', 'Draft')
+    return { ok: true }
+  }
+
+  if (listingAction === 'archive') {
+    if (existing.status === 'Sold') {
+      return {
+        ok: false,
+        error: 'Sold appliances cannot be archived here.',
+      }
+    }
+    formData.set('status', 'Archived')
+    return { ok: true }
+  }
+
+  return { ok: true }
+}
+
 export async function updateInventoryItem(
   _prevState: InventoryFormState,
   formData: FormData,
   applianceId: string,
 ): Promise<InventoryFormState> {
   const values = extractValues(formData)
+  const listingActionRaw = formData.get('listing_action')
+  const listingAction =
+    typeof listingActionRaw === 'string' ? listingActionRaw.trim() : ''
+
+  if (listingAction) {
+    const gate = await applyListingActionToForm(formData, applianceId)
+    if (!gate.ok) {
+      return rejectUpdate(values, gate.error)
+    }
+  }
 
   try {
     const { uploadedImages } = await updateApplianceDualWrite(
@@ -112,8 +232,9 @@ export async function updateInventoryItem(
       formData,
     )
 
-    const successMessage =
-      uploadedImages > 0
+    const successMessage = listingAction
+      ? successMessageForListingAction(listingAction, uploadedImages)
+      : uploadedImages > 0
         ? `Appliance updated with ${uploadedImages} new image(s).`
         : 'Appliance saved.'
 

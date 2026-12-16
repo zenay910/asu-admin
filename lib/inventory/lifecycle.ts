@@ -1,4 +1,4 @@
-import type { LifecycleState } from '@/lib/types/inventory'
+import type { ApplianceStatus, LifecycleState } from '@/lib/types/inventory'
 
 /** Allowed `lifecycle_state` transitions per project.md §4.2 */
 export const ALLOWED_LIFECYCLE_TRANSITIONS: Record<
@@ -29,4 +29,14 @@ export function canTransition(
   to: LifecycleState,
 ): boolean {
   return getAllowedTransitions(from).includes(to)
+}
+
+export function isShowroomListing(
+  lifecycleState: LifecycleState,
+  status: ApplianceStatus | null,
+): boolean {
+  return (
+    lifecycleState === 'Listed' &&
+    (status === 'Draft' || status === 'Published')
+  )
 }

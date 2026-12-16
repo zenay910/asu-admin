@@ -101,12 +101,27 @@ function fileToBase64(file: File): Promise<string> {
 
 // ─── Submit Button ────────────────────────────────────────────────────────────
 
-function SubmitButton() {
+function SubmitActions() {
   const { pending } = useFormStatus();
   return (
-    <Button type="submit" disabled={pending}>
-      {pending ? "Saving..." : "Save Item"}
-    </Button>
+    <>
+      <Button
+        type="submit"
+        name="listing_action"
+        value="draft"
+        disabled={pending}
+      >
+        {pending ? "Saving..." : "Save as draft"}
+      </Button>
+      <Button
+        type="submit"
+        name="listing_action"
+        value="publish"
+        disabled={pending}
+      >
+        {pending ? "Saving..." : "Publish listing"}
+      </Button>
+    </>
   );
 }
 
@@ -570,7 +585,7 @@ export default function InventoryForm() {
       </div>
 
       {/* ── Condition / Status / Price ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-2">
           <Label htmlFor="condition">Condition</Label>
           {/* Not AI-filled */}
@@ -587,27 +602,6 @@ export default function InventoryForm() {
             <option value="Good" />
             <option value="Fair" />
             <option value="Poor" />
-          </datalist>
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="status">Status</Label>
-          {/* Not AI-filled; Published is set on the detail page once Listed */}
-          <Input
-            id="status"
-            name="status"
-            list="status-options"
-            defaultValue={state.values.status}
-            aria-invalid={Boolean(state.fieldErrors.status)}
-          />
-          <FieldError message={state.fieldErrors.status} />
-          <p className="text-xs text-muted-foreground">
-            New items start as Intake / Draft. Storefront publish happens after
-            Listed.
-          </p>
-          <datalist id="status-options">
-            <option value="Draft" />
-            <option value="Archived" />
           </datalist>
         </div>
 
@@ -750,8 +744,8 @@ export default function InventoryForm() {
       </div>
 
       {/* ── Submit ── */}
-      <div className="flex items-center gap-3 pt-2">
-        <SubmitButton />
+      <div className="flex flex-wrap items-center gap-3 pt-2">
+        <SubmitActions />
       </div>
     </form>
   );

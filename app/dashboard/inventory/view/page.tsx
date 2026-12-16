@@ -8,6 +8,9 @@ import { HoverImagePreview } from '@/components/hover-image-preview'
 import { ListTableSkeleton } from '@/components/list-table-skeleton'
 import { PageErrorAlert } from '@/components/page-error-alert'
 import { PageHeader } from '@/components/page-header'
+import {
+  applianceListLifecycleLabel,
+} from '@/components/appliance-listing-badges'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -250,9 +253,19 @@ export default function InventoryListPage() {
             {
               id: 'lifecycle',
               header: 'Lifecycle',
-              cell: (row) => (
-                <StatusBadge kind="lifecycle-state" value={row.lifecycle_state} />
-              ),
+              cell: (row) => {
+                if (applianceListLifecycleLabel(row.lifecycle_state, row.status) == null) {
+                  return (
+                    <span className="text-sm text-muted-foreground">Listed</span>
+                  )
+                }
+                return (
+                  <StatusBadge
+                    kind="lifecycle-state"
+                    value={row.lifecycle_state}
+                  />
+                )
+              },
             },
             {
               id: 'actions',

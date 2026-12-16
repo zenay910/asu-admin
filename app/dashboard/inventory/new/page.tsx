@@ -10,7 +10,7 @@ export default function NewInventoryPage() {
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader
         title="Add appliance"
-        description="Creates an appliance in Intake (Draft) and mirrors a matching products row. Publish on the storefront only after the unit is Listed."
+        description="Save as draft keeps the listing off the storefront. Publish listing puts it online."
         actions={
           <>
             <Button asChild variant="outline" type="button">

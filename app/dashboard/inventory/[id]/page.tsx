@@ -6,7 +6,9 @@ import { AppliancePartCompatibilityManager } from '@/components/appliance-part-c
 import { ApplianceLifecycleControls } from '@/components/appliance-lifecycle-controls'
 import { DeleteApplianceDialog } from '@/components/delete-appliance-dialog'
 import { PageHeader } from '@/components/page-header'
+import { ApplianceListingBadges } from '@/components/appliance-listing-badges'
 import { StatusBadge } from '@/components/status-badge'
+import { isShowroomListing } from '@/lib/inventory/lifecycle'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -132,6 +134,10 @@ export default async function ApplianceDetailPage({ params }: PageProps) {
   const { appliance, images, stateHistory, setMembers } = detail
   const compatibleParts = await listCompatibleParts(appliance.id)
   const isSet = appliance.unit_type === 'Set'
+  const showroomListing = isShowroomListing(
+    appliance.lifecycle_state,
+    appliance.status,
+  )
   const setDescription = isSet
     ? [appliance.brand, `${setMembers.length} linked machines`]
         .filter(Boolean)
@@ -164,14 +170,17 @@ export default async function ApplianceDetailPage({ params }: PageProps) {
       />
 
       <div className="flex flex-wrap items-center gap-2">
-        <StatusBadge kind="lifecycle-state" value={appliance.lifecycle_state} />
-        <StatusBadge kind="appliance-status" value={appliance.status} />
+        <ApplianceListingBadges
+          lifecycleState={appliance.lifecycle_state}
+          status={appliance.status}
+        />
       </div>
 
       <ApplianceLifecycleControls
         applianceId={appliance.id}
         lifecycleState={appliance.lifecycle_state}
         status={appliance.status}
+        collapseWhenShowroomListing={showroomListing}
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

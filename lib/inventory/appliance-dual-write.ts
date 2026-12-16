@@ -295,11 +295,20 @@ async function deleteStorageForAppliance(
 export async function createApplianceDualWrite(
   formData: FormData,
   options: CreateApplianceDualWriteOptions = {},
-): Promise<{ applianceId: string; uploadedImages: number }> {
+): Promise<{
+  applianceId: string
+  uploadedImages: number
+  status: Appliance['status']
+}> {
   const { supabase } = await requireAuthUser()
   const productPayload = buildProductPayload(formData)
   const lifecycle_state = options.lifecycle_state ?? 'Intake'
-  const status = resolveApplianceStatus(lifecycle_state, productPayload.status)
+  const resolvedStatus = resolveApplianceStatus(
+    lifecycle_state,
+    productPayload.status,
+  )
+  const insertStatus =
+    resolvedStatus === 'Published' ? 'Draft' : resolvedStatus
 
   let applianceId: string | null = null
 
@@ -307,7 +316,7 @@ export async function createApplianceDualWrite(
     const appliance = await createAppliance(
       inventoryPayloadToApplianceInput(productPayload, {
         lifecycle_state,
-        status,
+        status: insertStatus,
       }),
     )
     applianceId = appliance.id
@@ -319,8 +328,33 @@ export async function createApplianceDualWrite(
       appliance.id,
     )
 
+    let finalAppliance: Appliance = appliance
+    if (resolvedStatus === 'Published') {
+      finalAppliance = await updateAppliance(appliance.id, {
+        status: 'Published',
+      })
+      await updateProductMirror(supabase, finalAppliance)
+      const { data: product, error: productReadError } = await supabase
+        .from('products')
+        .select('id, status')
+        .eq('id', appliance.id)
+        .single()
+      if (
+        productReadError ||
+        !product ||
+        product.id !== appliance.id ||
+        product.status !== 'Published'
+      ) {
+        throw new Error('Product mirror publication failed')
+      }
+    }
+
     revalidateInventoryPaths(appliance.id)
-    return { applianceId: appliance.id, uploadedImages }
+    return {
+      applianceId: appliance.id,
+      uploadedImages,
+      status: finalAppliance.status,
+    }
   } catch (error) {
     if (applianceId) {
       await supabase.from('product_images').delete().eq('product_id', applianceId)
@@ -344,16 +378,23 @@ export async function updateApplianceDualWrite(
   }
 
   const productPayload = buildProductPayload(formData)
-  const status = resolveApplianceStatus(
+  const resolvedStatus = resolveApplianceStatus(
     existing.lifecycle_state,
     productPayload.status,
   )
 
-  const appliance = await updateAppliance(
+  const imagesToUpload = await collectImages(formData)
+  const deferPublish =
+    resolvedStatus === 'Published' &&
+    existing.status !== 'Published' &&
+    imagesToUpload.length > 0
+  const writeStatus = deferPublish ? 'Draft' : resolvedStatus
+
+  let appliance = await updateAppliance(
     applianceId,
     inventoryPayloadToApplianceInput(productPayload, {
       lifecycle_state: existing.lifecycle_state,
-      status,
+      status: writeStatus,
     }),
   )
 
@@ -363,6 +404,24 @@ export async function updateApplianceDualWrite(
     formData,
     applianceId,
   )
+
+  if (deferPublish) {
+    appliance = await updateAppliance(applianceId, { status: 'Published' })
+    await updateProductMirror(supabase, appliance)
+    const { data: product, error: productReadError } = await supabase
+      .from('products')
+      .select('id, status')
+      .eq('id', applianceId)
+      .single()
+    if (
+      productReadError ||
+      !product ||
+      product.id !== applianceId ||
+      product.status !== 'Published'
+    ) {
+      throw new Error('Product mirror publication failed')
+    }
+  }
 
   revalidateInventoryPaths(applianceId)
   return { uploadedImages }

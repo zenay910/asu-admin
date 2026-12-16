@@ -22,12 +22,15 @@ type ApplianceLifecycleControlsProps = {
   applianceId: string
   lifecycleState: LifecycleState
   status: ApplianceStatus | null
+  /** When true, wrap transitions in a collapsed disclosure (showroom Draft/Published listings). */
+  collapseWhenShowroomListing?: boolean
 }
 
 export function ApplianceLifecycleControls({
   applianceId,
   lifecycleState,
   status,
+  collapseWhenShowroomListing = false,
 }: ApplianceLifecycleControlsProps) {
   const router = useRouter()
   const [reason, setReason] = useState('')
@@ -65,35 +68,9 @@ export function ApplianceLifecycleControls({
     router.refresh()
   }
 
-  if (allowedTransitions.length === 0) {
+  function renderTransitionBody(contentId: string) {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Lifecycle transitions</CardTitle>
-          <CardDescription>
-            This appliance is in a terminal state ({lifecycleState}).
-          </CardDescription>
-        </CardHeader>
-      </Card>
-    )
-  }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Lifecycle transitions</CardTitle>
-        <CardDescription>
-          Current stage:{' '}
-          <StatusBadge kind="lifecycle-state" value={lifecycleState} />
-          {status ? (
-            <>
-              {' '}
-              · Status <StatusBadge kind="appliance-status" value={status} />
-            </>
-          ) : null}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
+      <div id={contentId} className="space-y-4">
         <div className="space-y-2">
           <Label htmlFor="transition-reason">Reason (optional)</Label>
           <Textarea
@@ -135,7 +112,71 @@ export function ApplianceLifecycleControls({
             </Button>
           ))}
         </div>
+      </div>
+    )
+  }
+
+  if (allowedTransitions.length === 0) {
+    const terminalCard = (
+      <Card>
+        <CardHeader>
+          <CardTitle>Lifecycle transitions</CardTitle>
+          <CardDescription>
+            This appliance is in a terminal state ({lifecycleState}).
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    )
+    return terminalCard
+  }
+
+  const controlsBodyId = `appliance-lifecycle-controls-${applianceId}`
+
+  const transitionsCard = (
+    <Card
+      className={
+        collapseWhenShowroomListing ? 'border-0 shadow-none' : undefined
+      }
+    >
+      {!collapseWhenShowroomListing ? (
+        <CardHeader>
+          <CardTitle>Lifecycle transitions</CardTitle>
+          <CardDescription>
+            Current stage:{' '}
+            <StatusBadge kind="lifecycle-state" value={lifecycleState} />
+            {status ? (
+              <>
+                {' '}
+                · Status <StatusBadge kind="appliance-status" value={status} />
+              </>
+            ) : null}
+          </CardDescription>
+        </CardHeader>
+      ) : null}
+      <CardContent className={collapseWhenShowroomListing ? 'pt-0' : undefined}>
+        {renderTransitionBody(controlsBodyId)}
       </CardContent>
     </Card>
+  )
+
+  if (!collapseWhenShowroomListing) {
+    return transitionsCard
+  }
+
+  return (
+    <details className="rounded-xl border border-border bg-card text-card-foreground">
+      <summary
+        aria-controls={controlsBodyId}
+        className="cursor-pointer px-6 py-4 text-sm font-medium marker:content-none [&::-webkit-details-marker]:hidden"
+      >
+        <span className="underline-offset-4 hover:underline">
+          Advanced lifecycle transitions
+        </span>
+        <span className="mt-1 block text-xs font-normal text-muted-foreground">
+          Send this showroom listing to refurbishment or retire the appliance.
+        </span>
+      </summary>
+      <div className="border-t border-border px-6 pb-6">{transitionsCard}</div>
+    </details>
   )
 }
