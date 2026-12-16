@@ -8,9 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { PendingImageReorderList } from "@/components/pending-image-reorder-list";
+import { ApplianceImageSequenceEditor, type ApplianceImageSequenceItem } from "@/components/appliance-image-sequence-editor";
 import { useScrollToFormBanner } from "@/lib/hooks/use-scroll-to-form-banner";
-import { compressImagesForUpload } from "@/lib/images/compress";
+import { appendInventoryPhotos } from "@/lib/images/compress";
 import { createInventoryItem } from "./actions";
 import { initialInventoryFormState } from "./types";
 
@@ -101,7 +101,7 @@ function fileToBase64(file: File): Promise<string> {
 
 // ─── Submit Button ────────────────────────────────────────────────────────────
 
-function SubmitActions() {
+function SubmitActions({ saving }: { saving: boolean }) {
   const { pending } = useFormStatus();
   return (
     <>
@@ -109,17 +109,19 @@ function SubmitActions() {
         type="submit"
         name="listing_action"
         value="draft"
-        disabled={pending}
+        variant="outline"
+        disabled={pending || saving}
       >
-        {pending ? "Saving..." : "Save as draft"}
+        {pending || saving ? "Saving..." : "Save as draft"}
       </Button>
       <Button
         type="submit"
         name="listing_action"
         value="publish"
-        disabled={pending}
+        className="bg-[#1A1E3F] text-white hover:bg-[#30365c]"
+        disabled={pending || saving}
       >
-        {pending ? "Saving..." : "Publish listing"}
+        {pending || saving ? "Saving..." : "Publish listing"}
       </Button>
     </>
   );
@@ -128,8 +130,13 @@ function SubmitActions() {
 // ─── Main Form ────────────────────────────────────────────────────────────────
 
 export default function InventoryForm() {
-  const [state, formAction] = useActionState(
-    createInventoryItem,
+  const [photos, setPhotos] = useState<ApplianceImageSequenceItem[]>([]);
+  const [state, formAction, saving] = useActionState(
+    async (previous: typeof initialInventoryFormState, data: FormData) => {
+      const files = photos.flatMap(item => item.kind === "new" ? [item.file] : []);
+      await appendInventoryPhotos(data, files);
+      return createInventoryItem(previous, data);
+    },
     initialInventoryFormState,
   );
 
@@ -147,8 +154,6 @@ export default function InventoryForm() {
   const tagInputRef = useRef<HTMLInputElement>(null);
 
   // Images are submitted with the form and uploaded after the appliance is created.
-  const [imageFiles, setImageFiles] = useState<File[]>([]);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const statusBannerRef = useScrollToFormBanner(
     Boolean(state.error || state.success),
@@ -257,27 +262,6 @@ export default function InventoryForm() {
     if (tagInputRef.current) tagInputRef.current.value = "";
   };
 
-  const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.currentTarget.files || []);
-    if (files.length === 0) {
-      setImageFiles([]);
-      return;
-    }
-    try {
-      const compressed = await compressImagesForUpload(files);
-      setImageFiles(compressed);
-    } catch {
-      setImageFiles(files);
-    }
-  };
-
-  const handleClearImages = () => {
-    setImageFiles([]);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
-  };
-
   useEffect(() => {
     if (!state.success) return;
     setAiValues(emptyAiValues);
@@ -287,27 +271,19 @@ export default function InventoryForm() {
     setManualModelNumber("");
     setExtractError(null);
     setExtractSuccess(false);
-    setImageFiles([]);
+    setPhotos([]);
     if (tagInputRef.current) {
       tagInputRef.current.value = "";
     }
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
     formRef.current?.reset();
-  }, [state.success]);
+  }, [state]);
 
-  // ── Form submit: inject AI values + image URLs into FormData
+  // ── Form submit: inject AI values into FormData
   const handleFormAction = async (formData: FormData) => {
     // Inject AI-controlled fields
     Object.entries(aiValues).forEach(([key, value]) => {
       if (value) formData.set(key, value);
     });
-
-    formData.delete("images");
-    for (const file of imageFiles) {
-      formData.append("images", file);
-    }
 
     formAction(formData);
   };
@@ -718,34 +694,11 @@ export default function InventoryForm() {
         <FieldError message={state.fieldErrors.description_long} />
       </div>
 
-      {/* ── Product Images (unchanged) ── */}
-      <div className="space-y-2">
-        <Label>Images</Label>
-        <div className="flex gap-2 items-center">
-          <Input
-            ref={fileInputRef}
-            id="images"
-            type="file"
-            accept="image/*"
-            multiple
-            onChange={handleImageSelect}
-          />
-        </div>
-        <PendingImageReorderList
-          files={imageFiles}
-          onChange={setImageFiles}
-          onClearAll={handleClearImages}
-        />
-        {imageFiles.length > 0 ? (
-          <p className="text-xs text-muted-foreground">
-            Photos upload in this order when you save.
-          </p>
-        ) : null}
-      </div>
+      <ApplianceImageSequenceEditor items={photos} onChange={setPhotos} disabled={saving} />
 
       {/* ── Submit ── */}
       <div className="flex flex-wrap items-center gap-3 pt-2">
-        <SubmitActions />
+        <SubmitActions saving={saving} />
       </div>
     </form>
   );

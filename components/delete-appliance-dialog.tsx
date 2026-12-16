@@ -1,7 +1,12 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { type ReactNode, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
+import { Ellipsis, Trash2 } from 'lucide-react'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+  DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { toast } from 'sonner'
 import { deleteInventoryAppliance } from '@/app/dashboard/inventory/edit/actions'
 import { Button } from '@/components/ui/button'
@@ -17,15 +22,22 @@ import {
 
 type DeleteApplianceDialogProps = {
   applianceId: string
+  disabled?: boolean
+  menu?: boolean
+  children?: ReactNode
   label?: string
   variant?: 'destructive' | 'outline'
 }
 
 export function DeleteApplianceDialog({
   applianceId,
+  disabled,
+  menu,
+  children,
   label = 'Delete appliance',
   variant = 'destructive',
 }: DeleteApplianceDialogProps) {
+  const trigger = useRef<HTMLButtonElement>(null)
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [pending, startTransition] = useTransition()
@@ -48,12 +60,36 @@ export function DeleteApplianceDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button type="button" variant={variant}>
-          {label}
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
+      {menu ? (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button ref={trigger} disabled={disabled} type="button" variant="outline" size="icon"
+              aria-label="More appliance actions">
+              <Ellipsis />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-48">
+            {children}
+            {children && <DropdownMenuSeparator />}
+            <DropdownMenuItem
+              className="min-h-10 cursor-pointer text-[#B02030] focus:text-[#B02030] dark:text-red-400 dark:focus:text-red-400"
+              onSelect={() => setOpen(true)}
+            >
+              <Trash2 /> {label}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : (
+        <DialogTrigger asChild>
+          <Button type="button" variant={variant}>{label}</Button>
+        </DialogTrigger>
+      )}
+      <DialogContent onCloseAutoFocus={(event) => {
+        if (trigger.current) {
+          event.preventDefault()
+          trigger.current.focus()
+        }
+      }}>
         <DialogHeader>
           <DialogTitle>Delete this appliance?</DialogTitle>
           <DialogDescription>

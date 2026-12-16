@@ -1,3 +1,4 @@
+import { ArrowLeft, Pencil, Plus } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { ApplianceImageGallery } from '@/components/appliance-image-gallery'
@@ -146,25 +147,27 @@ export default async function ApplianceDetailPage({ params }: PageProps) {
 
   return (
     <div className="space-y-8">
+      <Link href="/dashboard/inventory/view"
+        className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeft size={16} /> Back to inventory
+      </Link>
       <PageHeader
+        className="sm:flex-col lg:flex-row"
         title={appliance.title || appliance.model_number || 'Appliance'}
         description={setDescription}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" asChild>
-              <Link href="/dashboard/inventory/view">Back to list</Link>
-            </Button>
-            <Button asChild>
-              <Link href={`/dashboard/inventory/edit/${appliance.id}`}>Edit</Link>
+            <Button asChild className="bg-[#1A1E3F] text-white hover:bg-[#30365c]">
+              <Link href={`/dashboard/inventory/edit/${appliance.id}`}><Pencil /> Edit appliance</Link>
             </Button>
             <Button variant="outline" asChild>
               <Link
                 href={`/dashboard/parts/new?applianceId=${encodeURIComponent(appliance.id)}&model=${encodeURIComponent(appliance.model_number)}`}
               >
-                Add part from this appliance
+                <Plus /> Add part
               </Link>
             </Button>
-            <DeleteApplianceDialog applianceId={appliance.id} variant="destructive" />
+            <DeleteApplianceDialog applianceId={appliance.id} menu />
           </div>
         }
       />

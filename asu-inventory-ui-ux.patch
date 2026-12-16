@@ -1,0 +1,1682 @@
+diff --git a/app/dashboard/inventory/[id]/page.tsx b/app/dashboard/inventory/[id]/page.tsx
+index ab0ab9cc3d73f449e37ae34c584b7e4a797e26f2..447d0e75912e624f4d9cfaed67210a0921317984 100644
+--- a/app/dashboard/inventory/[id]/page.tsx
++++ b/app/dashboard/inventory/[id]/page.tsx
+@@ -1,3 +1,4 @@
++import { ArrowLeft, Pencil, Plus } from 'lucide-react'
+ import Image from 'next/image'
+ import Link from 'next/link'
+ import { ApplianceImageGallery } from '@/components/appliance-image-gallery'
+@@ -146,25 +147,27 @@ export default async function ApplianceDetailPage({ params }: PageProps) {
+ 
+   return (
+     <div className="space-y-8">
++      <Link href="/dashboard/inventory/view"
++        className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
++        <ArrowLeft size={16} /> Back to inventory
++      </Link>
+       <PageHeader
++        className="sm:flex-col lg:flex-row"
+         title={appliance.title || appliance.model_number || 'Appliance'}
+         description={setDescription}
+         actions={
+           <div className="flex flex-wrap items-center gap-2">
+-            <Button variant="outline" asChild>
+-              <Link href="/dashboard/inventory/view">Back to list</Link>
+-            </Button>
+-            <Button asChild>
+-              <Link href={`/dashboard/inventory/edit/${appliance.id}`}>Edit</Link>
++            <Button asChild className="bg-[#1A1E3F] text-white hover:bg-[#30365c]">
++              <Link href={`/dashboard/inventory/edit/${appliance.id}`}><Pencil /> Edit appliance</Link>
+             </Button>
+             <Button variant="outline" asChild>
+               <Link
+                 href={`/dashboard/parts/new?applianceId=${encodeURIComponent(appliance.id)}&model=${encodeURIComponent(appliance.model_number)}`}
+               >
+-                Add part from this appliance
++                <Plus /> Add part
+               </Link>
+             </Button>
+-            <DeleteApplianceDialog applianceId={appliance.id} variant="destructive" />
++            <DeleteApplianceDialog applianceId={appliance.id} menu />
+           </div>
+         }
+       />
+diff --git a/app/dashboard/inventory/edit/[id]/page.tsx b/app/dashboard/inventory/edit/[id]/page.tsx
+index 93f787edec311f988146e461a85869cdaead6aaf..0b9e81e157014c4be53552826d44d198c73804be 100644
+--- a/app/dashboard/inventory/edit/[id]/page.tsx
++++ b/app/dashboard/inventory/edit/[id]/page.tsx
+@@ -1,8 +1,6 @@
+ import Link from 'next/link'
+ import { notFound } from 'next/navigation'
+-import { DeleteApplianceDialog } from '@/components/delete-appliance-dialog'
+-import { PageHeader } from '@/components/page-header'
+-import { Button } from '@/components/ui/button'
++import { ArrowLeft } from 'lucide-react'
+ import { getApplianceDetailById } from '@/lib/data/appliances'
+ import type { Appliance, ApplianceImage } from '@/lib/types/inventory'
+ import EditInventoryForm from '../edit-form'
+@@ -37,47 +35,36 @@ export default async function EditInventoryPage({
+ 
+   return (
+     <div className="mx-auto max-w-3xl space-y-6">
+-      <PageHeader
+-        title="Edit appliance"
+-        description="Updates the appliance and mirrored products row."
+-        actions={
+-          <div className="flex flex-wrap items-center gap-2">
+-            <Button asChild variant="outline">
+-              <Link href={`/dashboard/inventory/${appliance.id}`}>View</Link>
+-            </Button>
+-            <DeleteApplianceDialog applianceId={appliance.id} />
+-          </div>
+-        }
++      <Link href={`/dashboard/inventory/${appliance.id}`}
++        className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
++        <ArrowLeft size={16} /> Back to appliance
++      </Link>
++      <EditInventoryForm
++        applianceId={appliance.id}
++        lifecycleState={appliance.lifecycle_state}
++        initialAppliance={{
++          title: appliance.title,
++          brand: appliance.brand,
++          price: appliance.price,
++          model_number: appliance.model_number,
++          condition: appliance.condition,
++          status: appliance.status,
++          type: appliance.type,
++          configuration: appliance.configuration,
++          unit_type: appliance.unit_type,
++          fuel: appliance.fuel,
++          color: appliance.color,
++          capacity: appliance.capacity,
++          age: appliance.age,
++          description_long: appliance.description_long,
++          dimensions: formatDimensionsForForm(appliance.dimensions),
++          features: formatFeaturesForForm(appliance.features),
++          appliance_images: images.map((image: ApplianceImage) => ({
++            id: image.id,
++            photo_url: image.photo_url,
++          })),
++        }}
+       />
+-
+-      <div className="rounded-lg border border-border bg-card p-6 shadow-sm">
+-        <EditInventoryForm
+-          applianceId={appliance.id}
+-          lifecycleState={appliance.lifecycle_state}
+-          initialAppliance={{
+-            title: appliance.title,
+-            brand: appliance.brand,
+-            price: appliance.price,
+-            model_number: appliance.model_number,
+-            condition: appliance.condition,
+-            status: appliance.status,
+-            type: appliance.type,
+-            configuration: appliance.configuration,
+-            unit_type: appliance.unit_type,
+-            fuel: appliance.fuel,
+-            color: appliance.color,
+-            capacity: appliance.capacity,
+-            age: appliance.age,
+-            description_long: appliance.description_long,
+-            dimensions: formatDimensionsForForm(appliance.dimensions),
+-            features: formatFeaturesForForm(appliance.features),
+-            appliance_images: images.map((image: ApplianceImage) => ({
+-              id: image.id,
+-              photo_url: image.photo_url,
+-            })),
+-          }}
+-        />
+-      </div>
+     </div>
+   )
+ }
+diff --git a/app/dashboard/inventory/edit/actions.ts b/app/dashboard/inventory/edit/actions.ts
+index 8d527b4d3ffffc6fdc1923ca899e6fa1c0f3429f..f0db47ab0f9733ff127a5be4e16e0730c99e4e8a 100644
+--- a/app/dashboard/inventory/edit/actions.ts
++++ b/app/dashboard/inventory/edit/actions.ts
+@@ -4,7 +4,6 @@ import { getApplianceById } from '@/lib/data/appliances'
+ import { getRefurbishmentByAppliance } from '@/lib/data/refurbishments'
+ import {
+   deleteApplianceDualWrite,
+-  removeApplianceImageDualWrite,
+   updateApplianceDualWrite,
+ } from '@/lib/inventory/appliance-dual-write'
+ import {
+@@ -227,7 +226,7 @@ export async function updateInventoryItem(
+   }
+ 
+   try {
+-    const { uploadedImages } = await updateApplianceDualWrite(
++    const { uploadedImages, cleanupWarning } = await updateApplianceDualWrite(
+       applianceId,
+       formData,
+     )
+@@ -240,7 +239,7 @@ export async function updateInventoryItem(
+ 
+     return {
+       error: null,
+-      success: successMessage,
++      success: cleanupWarning ? `${successMessage} ${cleanupWarning}` : successMessage,
+       createdApplianceId: null,
+       values,
+       fieldErrors: {},
+@@ -259,10 +258,6 @@ export async function updateInventoryItem(
+   }
+ }
+ 
+-export async function removeApplianceImage(imageId: string): Promise<void> {
+-  await removeApplianceImageDualWrite(imageId)
+-}
+-
+ export async function deleteInventoryAppliance(applianceId: string): Promise<void> {
+   await deleteApplianceDualWrite(applianceId)
+ }
+\ No newline at end of file
+diff --git a/app/dashboard/inventory/edit/edit-form.tsx b/app/dashboard/inventory/edit/edit-form.tsx
+index c9623b6bd6ad80d5a83aaa7ee84fd2825b9d9e96..a65f366ab673744612c3eb7f6654c3ecd2f1e2e2 100644
+--- a/app/dashboard/inventory/edit/edit-form.tsx
++++ b/app/dashboard/inventory/edit/edit-form.tsx
+@@ -1,9 +1,12 @@
+ 'use client'
+ 
+-import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from 'react'
+-import { useFormStatus } from 'react-dom'
++import { useActionState, useEffect, useMemo, useState } from 'react'
++import { Archive, Eye, EyeOff } from 'lucide-react'
++import { ApplianceListingBadges } from '@/components/appliance-listing-badges'
++import { DeleteApplianceDialog } from '@/components/delete-appliance-dialog'
++import { PageHeader } from '@/components/page-header'
++import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
+ import { useRouter } from 'next/navigation'
+-import { toast } from 'sonner'
+ import {
+   ApplianceImageSequenceEditor,
+   type ApplianceImageSequenceItem,
+@@ -13,11 +16,10 @@ import { Input } from '@/components/ui/input'
+ import { Label } from '@/components/ui/label'
+ import { Textarea } from '@/components/ui/textarea'
+ import { useScrollToFormBanner } from '@/lib/hooks/use-scroll-to-form-banner'
+-import { compressImagesForUpload } from '@/lib/images/compress'
++import { appendInventoryPhotos } from '@/lib/images/compress'
+ import { isShowroomListing } from '@/lib/inventory/lifecycle'
+ import type { ApplianceStatus, LifecycleState } from '@/lib/types/inventory'
+ import {
+-  removeApplianceImage,
+   updateInventoryItem,
+ } from './actions'
+ import {
+@@ -119,65 +121,12 @@ function clearFieldValidity(e: React.FormEvent<HTMLInputElement>) {
+   e.currentTarget.setCustomValidity('')
+ }
+ 
+-function LegacySubmitButton() {
+-  const { pending } = useFormStatus()
+-
+-  return (
+-    <Button type="submit" disabled={pending}>
+-      {pending ? 'Updating...' : 'Save changes'}
+-    </Button>
+-  )
+-}
+-
+-function ShowroomListingSubmitActions({
+-  listingStatus,
+-}: {
+-  listingStatus: ApplianceStatus | null
+-}) {
+-  const { pending } = useFormStatus()
+-
+-  return (
+-    <>
+-      <Button
+-        type="submit"
+-        name="listing_action"
+-        value="save"
+-        disabled={pending}
+-      >
+-        {pending ? 'Updating...' : 'Save changes'}
+-      </Button>
+-      {listingStatus === 'Draft' ? (
+-        <Button
+-          type="submit"
+-          name="listing_action"
+-          value="publish"
+-          disabled={pending}
+-        >
+-          {pending ? 'Updating...' : 'Publish listing'}
+-        </Button>
+-      ) : null}
+-      {listingStatus === 'Published' ? (
+-        <Button
+-          type="submit"
+-          name="listing_action"
+-          value="unpublish"
+-          disabled={pending}
+-        >
+-          {pending ? 'Updating...' : 'Unpublish'}
+-        </Button>
+-      ) : null}
+-      <Button
+-        type="submit"
+-        name="listing_action"
+-        value="archive"
+-        variant="outline"
+-        disabled={pending}
+-      >
+-        {pending ? 'Updating...' : 'Archive'}
+-      </Button>
+-    </>
+-  )
+-}
++const saveLabels = {
++  save: 'Save changes',
++  publish: 'Save and publish',
++  unpublish: 'Save and unpublish',
++  archive: 'Save and archive',
++} as const
+ 
+ export default function EditInventoryForm({
+   applianceId,
+@@ -190,26 +139,36 @@ export default function EditInventoryForm({
+ }) {
+   const router = useRouter()
+   const initialValues = toInitialValues(initialAppliance)
+-  const [state, formAction] = useActionState(
+-    (prevState: InventoryFormState, formData: FormData) =>
+-      updateInventoryItem(prevState, formData, applianceId),
+-    {
+-      ...initialInventoryFormState,
+-      values: initialValues,
+-    },
+-  )
++  const [intent, setIntent] = useState<keyof typeof saveLabels>('save')
+   const initialImageSequence = useMemo(
+     () => toInitialImageSequence(initialAppliance),
+     [initialAppliance],
+   )
+   const [imageSequence, setImageSequence] =
+     useState<ApplianceImageSequenceItem[]>(initialImageSequence)
+-  const [uploadError, setUploadError] = useState<string | null>(null)
+-  const [removingImageId, setRemovingImageId] = useState<string | null>(null)
+-  const [, startRemoveTransition] = useTransition()
+-  const fileInputRef = useRef<HTMLInputElement>(null)
++  const [state, formAction, pending] = useActionState(
++    async (previous: InventoryFormState, data: FormData) => {
++      const files: File[] = []
++      const retained = new Set<string>()
++      for (const item of imageSequence) {
++        if (item.kind === 'existing') {
++          retained.add(item.id)
++          data.append('imageOrder', `existing:${item.id}`)
++        } else {
++          data.append('imageOrder', `new:${files.length}`)
++          files.push(item.file)
++        }
++      }
++      for (const image of initialImageSequence) {
++        if (!retained.has(image.id)) data.append('removedImageId', image.id)
++      }
++      await appendInventoryPhotos(data, files)
++      return updateInventoryItem(previous, data, applianceId)
++    },
++    { ...initialInventoryFormState, values: initialValues },
++  )
+   const statusBannerRef = useScrollToFormBanner(
+-    Boolean(state.error || state.success || uploadError),
++    Boolean(state.error || state.success),
+   )
+ 
+   useEffect(() => {
+@@ -218,90 +177,47 @@ export default function EditInventoryForm({
+ 
+   useEffect(() => {
+     if (!state.success) return
+-    if (fileInputRef.current) {
+-      fileInputRef.current.value = ''
+-    }
+-    setImageSequence((prev) =>
+-      prev.filter((item) => item.kind === 'existing'),
+-    )
++    setIntent('save')
+     router.refresh()
+-  }, [state.success, router])
+-
+-  const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+-    const files = Array.from(e.currentTarget.files || [])
+-    setUploadError(null)
+-    if (files.length === 0) return
+-
+-    try {
+-      const compressed = await compressImagesForUpload(files)
+-      setImageSequence((prev) => [
+-        ...prev,
+-        ...compressed.map((file) => ({ kind: 'new' as const, file })),
+-      ])
+-    } catch {
+-      setImageSequence((prev) => [
+-        ...prev,
+-        ...files.map((file) => ({ kind: 'new' as const, file })),
+-      ])
+-    }
+-
+-    if (fileInputRef.current) {
+-      fileInputRef.current.value = ''
+-    }
+-  }
+-
+-  const handleRemoveExistingImage = (imageId: string) => {
+-    setUploadError(null)
+-    setRemovingImageId(imageId)
+-    startRemoveTransition(async () => {
+-      try {
+-        await removeApplianceImage(imageId)
+-        setImageSequence((prev) =>
+-          prev.filter(
+-            (item) => !(item.kind === 'existing' && item.id === imageId),
+-          ),
+-        )
+-        toast.success('Image removed')
+-        router.refresh()
+-      } catch (error) {
+-        const message =
+-          error instanceof Error ? error.message : 'Failed to remove image'
+-        setUploadError(message)
+-        toast.error(message)
+-      } finally {
+-        setRemovingImageId(null)
+-      }
+-    })
+-  }
+-
+-  const handleFormAction = async (formData: FormData) => {
+-    formData.delete('images')
+-    formData.delete('imageOrder')
+-
+-    const newFiles: File[] = []
+-    for (const item of imageSequence) {
+-      if (item.kind === 'existing') {
+-        formData.append('imageOrder', `existing:${item.id}`)
+-      } else {
+-        const fileIndex = newFiles.length
+-        newFiles.push(item.file)
+-        formData.append('imageOrder', `new:${fileIndex}`)
+-      }
+-    }
+-
+-    for (const file of newFiles) {
+-      formData.append('images', file)
+-    }
+-
+-    formAction(formData)
+-  }
++  }, [state, router])
+ 
+   const canPublish = lifecycleState === 'Listed'
+   const listingStatus = (initialAppliance?.status as ApplianceStatus | null) ?? 'Draft'
+   const showroomListing = isShowroomListing(lifecycleState, listingStatus)
+ 
+   return (
+-    <form action={handleFormAction} className="space-y-5">
++    <form action={formAction} className="space-y-5">
++      <PageHeader
++        title="Edit appliance"
++        description={initialAppliance?.title}
++        actions={
++          <>
++            <ApplianceListingBadges lifecycleState={lifecycleState} status={listingStatus} />
++            <DeleteApplianceDialog menu disabled={pending} applianceId={applianceId}>
++              {showroomListing && (
++                <>
++                  <DropdownMenuItem disabled={pending} className="min-h-10 cursor-pointer"
++                    onSelect={() => setIntent(listingStatus === 'Draft' ? 'publish' : 'unpublish')}>
++                    {listingStatus === 'Draft' ? <><Eye /> Publish listing</> : <><EyeOff /> Unpublish</>}
++                  </DropdownMenuItem>
++                  <DropdownMenuItem disabled={pending} className="min-h-10 cursor-pointer"
++                    onSelect={() => setIntent('archive')}>
++                    <Archive /> Archive
++                  </DropdownMenuItem>
++                </>
++              )}
++            </DeleteApplianceDialog>
++          </>
++        }
++      />
++      {showroomListing && <input type="hidden" name="listing_action" value={intent} />}
++      {showroomListing && intent !== 'save' && (
++        <div role="status" className="flex items-center justify-between gap-2 rounded-md border bg-muted px-4 py-2 text-sm">
++          <span>Saving will {intent} this listing.</span>
++          <button type="button" className="underline" disabled={pending} onClick={() => setIntent('save')}>Undo</button>
++        </div>
++      )}
++      <fieldset disabled={pending} className="min-w-0 space-y-5 rounded-lg border bg-card p-4 shadow-sm sm:p-6">
+       <div
+         ref={statusBannerRef}
+         tabIndex={-1}
+@@ -313,12 +229,6 @@ export default function EditInventoryForm({
+           </div>
+         ) : null}
+ 
+-        {uploadError ? (
+-          <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
+-            {uploadError}
+-          </div>
+-        ) : null}
+-
+         {state.success ? (
+           <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900/40 dark:bg-emerald-950/40 dark:text-emerald-300">
+             {state.success}
+@@ -440,13 +350,6 @@ export default function EditInventoryForm({
+         </div>
+       </div>
+ 
+-      {showroomListing ? (
+-        <div className="space-y-1">
+-          <Label>Listing status</Label>
+-          <p className="text-sm text-foreground">{listingStatus}</p>
+-        </div>
+-      ) : null}
+-
+       <div
+         className={
+           showroomListing
+@@ -595,38 +498,19 @@ export default function EditInventoryForm({
+         <FieldError message={state.fieldErrors.description_long} />
+       </div>
+ 
+-      <div className="space-y-2">
+-        <Label>Images</Label>
+-        <p className="text-xs text-muted-foreground">
+-          First photo is the inventory list cover. Reorder below or add more
+-          photos. Removed saved photos are deleted from storage when you remove
+-          them.
+-        </p>
+-        <ApplianceImageSequenceEditor
+-          items={imageSequence}
+-          onChange={setImageSequence}
+-          onRemoveExisting={handleRemoveExistingImage}
+-          removingImageId={removingImageId}
+-        />
+-        <Input
+-          ref={fileInputRef}
+-          id="images"
+-          type="file"
+-          accept="image/*"
+-          multiple
+-          onChange={handleImageSelect}
+-        />
+-      </div>
+-
+-      <div className="flex flex-wrap items-center gap-3 pt-2">
+-        {showroomListing ? (
+-          <ShowroomListingSubmitActions listingStatus={listingStatus} />
+-        ) : (
+-          <LegacySubmitButton />
+-        )}
+-        <Button type="button" variant="outline" onClick={() => router.back()}>
++      <ApplianceImageSequenceEditor items={imageSequence} onChange={setImageSequence} disabled={pending} />
++      <p className="text-xs text-muted-foreground">
++        Changes to photos take effect when you save. Cancel keeps the original gallery.
++      </p>
++      </fieldset>
++      <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-3 border-t bg-background py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:static">
++        <Button type="button" variant="ghost" className="shadow-none hover:shadow-none"
++          disabled={pending} onClick={() => router.back()}>
+           Cancel
+         </Button>
++        <Button type="submit" disabled={pending} className="bg-[#1A1E3F] text-white hover:bg-[#30365c]">
++          {pending ? 'Saving…' : saveLabels[showroomListing ? intent : 'save']}
++        </Button>
+       </div>
+     </form>
+   )
+diff --git a/app/dashboard/inventory/new/inventory-form.tsx b/app/dashboard/inventory/new/inventory-form.tsx
+index 8636811afa220dd3ab0460d6a797c78fdec73874..8ef7290ab596af4b998cf67858db478eaaf75f44 100644
+--- a/app/dashboard/inventory/new/inventory-form.tsx
++++ b/app/dashboard/inventory/new/inventory-form.tsx
+@@ -8,9 +8,9 @@ import { Button } from "@/components/ui/button";
+ import { Input } from "@/components/ui/input";
+ import { Label } from "@/components/ui/label";
+ import { Textarea } from "@/components/ui/textarea";
+-import { PendingImageReorderList } from "@/components/pending-image-reorder-list";
++import { ApplianceImageSequenceEditor, type ApplianceImageSequenceItem } from "@/components/appliance-image-sequence-editor";
+ import { useScrollToFormBanner } from "@/lib/hooks/use-scroll-to-form-banner";
+-import { compressImagesForUpload } from "@/lib/images/compress";
++import { appendInventoryPhotos } from "@/lib/images/compress";
+ import { createInventoryItem } from "./actions";
+ import { initialInventoryFormState } from "./types";
+ 
+@@ -101,7 +101,7 @@ function fileToBase64(file: File): Promise<string> {
+ 
+ // ─── Submit Button ────────────────────────────────────────────────────────────
+ 
+-function SubmitActions() {
++function SubmitActions({ saving }: { saving: boolean }) {
+   const { pending } = useFormStatus();
+   return (
+     <>
+@@ -109,17 +109,19 @@ function SubmitActions() {
+         type="submit"
+         name="listing_action"
+         value="draft"
+-        disabled={pending}
++        variant="outline"
++        disabled={pending || saving}
+       >
+-        {pending ? "Saving..." : "Save as draft"}
++        {pending || saving ? "Saving..." : "Save as draft"}
+       </Button>
+       <Button
+         type="submit"
+         name="listing_action"
+         value="publish"
+-        disabled={pending}
++        className="bg-[#1A1E3F] text-white hover:bg-[#30365c]"
++        disabled={pending || saving}
+       >
+-        {pending ? "Saving..." : "Publish listing"}
++        {pending || saving ? "Saving..." : "Publish listing"}
+       </Button>
+     </>
+   );
+@@ -128,8 +130,13 @@ function SubmitActions() {
+ // ─── Main Form ────────────────────────────────────────────────────────────────
+ 
+ export default function InventoryForm() {
+-  const [state, formAction] = useActionState(
+-    createInventoryItem,
++  const [photos, setPhotos] = useState<ApplianceImageSequenceItem[]>([]);
++  const [state, formAction, saving] = useActionState(
++    async (previous: typeof initialInventoryFormState, data: FormData) => {
++      const files = photos.flatMap(item => item.kind === "new" ? [item.file] : []);
++      await appendInventoryPhotos(data, files);
++      return createInventoryItem(previous, data);
++    },
+     initialInventoryFormState,
+   );
+ 
+@@ -147,8 +154,6 @@ export default function InventoryForm() {
+   const tagInputRef = useRef<HTMLInputElement>(null);
+ 
+   // Images are submitted with the form and uploaded after the appliance is created.
+-  const [imageFiles, setImageFiles] = useState<File[]>([]);
+-  const fileInputRef = useRef<HTMLInputElement>(null);
+   const formRef = useRef<HTMLFormElement>(null);
+   const statusBannerRef = useScrollToFormBanner(
+     Boolean(state.error || state.success),
+@@ -257,27 +262,6 @@ export default function InventoryForm() {
+     if (tagInputRef.current) tagInputRef.current.value = "";
+   };
+ 
+-  const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+-    const files = Array.from(e.currentTarget.files || []);
+-    if (files.length === 0) {
+-      setImageFiles([]);
+-      return;
+-    }
+-    try {
+-      const compressed = await compressImagesForUpload(files);
+-      setImageFiles(compressed);
+-    } catch {
+-      setImageFiles(files);
+-    }
+-  };
+-
+-  const handleClearImages = () => {
+-    setImageFiles([]);
+-    if (fileInputRef.current) {
+-      fileInputRef.current.value = "";
+-    }
+-  };
+-
+   useEffect(() => {
+     if (!state.success) return;
+     setAiValues(emptyAiValues);
+@@ -287,28 +271,20 @@ export default function InventoryForm() {
+     setManualModelNumber("");
+     setExtractError(null);
+     setExtractSuccess(false);
+-    setImageFiles([]);
++    setPhotos([]);
+     if (tagInputRef.current) {
+       tagInputRef.current.value = "";
+     }
+-    if (fileInputRef.current) {
+-      fileInputRef.current.value = "";
+-    }
+     formRef.current?.reset();
+-  }, [state.success]);
++  }, [state]);
+ 
+-  // ── Form submit: inject AI values + image URLs into FormData
++  // ── Form submit: inject AI values into FormData
+   const handleFormAction = async (formData: FormData) => {
+     // Inject AI-controlled fields
+     Object.entries(aiValues).forEach(([key, value]) => {
+       if (value) formData.set(key, value);
+     });
+ 
+-    formData.delete("images");
+-    for (const file of imageFiles) {
+-      formData.append("images", file);
+-    }
+-
+     formAction(formData);
+   };
+ 
+@@ -718,34 +694,11 @@ export default function InventoryForm() {
+         <FieldError message={state.fieldErrors.description_long} />
+       </div>
+ 
+-      {/* ── Product Images (unchanged) ── */}
+-      <div className="space-y-2">
+-        <Label>Images</Label>
+-        <div className="flex gap-2 items-center">
+-          <Input
+-            ref={fileInputRef}
+-            id="images"
+-            type="file"
+-            accept="image/*"
+-            multiple
+-            onChange={handleImageSelect}
+-          />
+-        </div>
+-        <PendingImageReorderList
+-          files={imageFiles}
+-          onChange={setImageFiles}
+-          onClearAll={handleClearImages}
+-        />
+-        {imageFiles.length > 0 ? (
+-          <p className="text-xs text-muted-foreground">
+-            Photos upload in this order when you save.
+-          </p>
+-        ) : null}
+-      </div>
++      <ApplianceImageSequenceEditor items={photos} onChange={setPhotos} disabled={saving} />
+ 
+       {/* ── Submit ── */}
+       <div className="flex flex-wrap items-center gap-3 pt-2">
+-        <SubmitActions />
++        <SubmitActions saving={saving} />
+       </div>
+     </form>
+   );
+diff --git a/components/appliance-image-gallery.tsx b/components/appliance-image-gallery.tsx
+index 769970c120e135e1699740785cb7e1e01ff92234..871026c4d048fa8b4356ca874d3fc386abd4defc 100644
+--- a/components/appliance-image-gallery.tsx
++++ b/components/appliance-image-gallery.tsx
+@@ -1,199 +1,74 @@
+ 'use client'
+ 
+ import Image from 'next/image'
+-import { useCallback, useEffect, useState } from 'react'
+-import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react'
+-import { Button } from '@/components/ui/button'
+-import {
+-  Dialog,
+-  DialogContent,
+-  DialogHeader,
+-  DialogTitle,
+-} from '@/components/ui/dialog'
+-import { cn } from '@/lib/utils'
++import { useState } from 'react'
++import Lightbox from 'yet-another-react-lightbox'
++import Zoom from 'yet-another-react-lightbox/plugins/zoom'
++import Counter from 'yet-another-react-lightbox/plugins/counter'
++import 'yet-another-react-lightbox/styles.css'
++import 'yet-another-react-lightbox/plugins/counter.css'
+ 
+ export type ApplianceGalleryImage = {
+   id: string
+   photo_url: string
+ }
+ 
+-type ApplianceImageGalleryProps = {
+-  images: ApplianceGalleryImage[]
++export function PhotoViewer({ urls, index, alt, onClose }: {
++  urls: string[]
++  index: number
+   alt: string
++  onClose: () => void
++}) {
++  return (
++    <Lightbox
++      open
++      close={onClose}
++      index={index}
++      slides={urls.map((src, i) => ({ src, alt: `${alt} photo ${i + 1}` }))}
++      plugins={[Counter, Zoom]}
++      carousel={{ finite: true, preload: 1 }}
++      controller={{ closeOnPullDown: true, aria: true }}
++      zoom={{ scrollToZoom: true, zoomInMultiplier: 1.5, maxZoomPixelRatio: 3, doubleClickMaxStops: 1 }}
++      render={{
++        buttonZoom: ({ zoom, minZoom, maxZoom, zoomIn, zoomOut, changeZoom, disabled }) => (
++          <div className="flex items-center text-white">
++            <button type="button" className="yarl__button min-h-11 min-w-11 text-2xl" aria-label="Zoom out"
++              disabled={disabled || zoom <= minZoom} onClick={() => zoomOut()}>−</button>
++            <button type="button" className="min-h-11 px-2 text-sm tabular-nums"
++              aria-label="Reset zoom" title="Fit photo" onClick={() => changeZoom(1)}>
++              {Math.round(zoom * 100)}% · Fit
++            </button>
++            <button type="button" className="yarl__button min-h-11 min-w-11 text-2xl" aria-label="Zoom in"
++              disabled={disabled || zoom >= maxZoom} onClick={() => zoomIn()}>+</button>
++          </div>
++        ),
++      }}
++    />
++  )
+ }
+ 
+-export function ApplianceImageGallery({
+-  images,
+-  alt,
+-}: ApplianceImageGalleryProps) {
+-  const [open, setOpen] = useState(false)
+-  const [activeIndex, setActiveIndex] = useState(0)
+-  const [zoomed, setZoomed] = useState(false)
+-
+-  const active = images[activeIndex]
+-
+-  const resetZoom = useCallback(() => {
+-    setZoomed(false)
+-  }, [])
+-
+-  const openAt = (index: number) => {
+-    setActiveIndex(index)
+-    setZoomed(false)
+-    setOpen(true)
+-  }
+-
+-  const goPrev = () => {
+-    setActiveIndex((current) => Math.max(0, current - 1))
+-    resetZoom()
+-  }
+-
+-  const goNext = () => {
+-    setActiveIndex((current) => Math.min(images.length - 1, current + 1))
+-    resetZoom()
+-  }
+-
+-  const handleOpenChange = (next: boolean) => {
+-    setOpen(next)
+-    if (!next) {
+-      setZoomed(false)
+-    }
+-  }
+-
+-  useEffect(() => {
+-    if (!open) return
+-    const onKeyDown = (event: KeyboardEvent) => {
+-      if (event.key === 'ArrowLeft') {
+-        setActiveIndex((current) => Math.max(0, current - 1))
+-        resetZoom()
+-      }
+-      if (event.key === 'ArrowRight') {
+-        setActiveIndex((current) =>
+-          Math.min(images.length - 1, current + 1),
+-        )
+-        resetZoom()
+-      }
+-    }
+-    window.addEventListener('keydown', onKeyDown)
+-    return () => window.removeEventListener('keydown', onKeyDown)
+-  }, [open, images.length, resetZoom])
+-
+-  if (images.length === 0) {
+-    return <p className="text-sm text-muted-foreground">—</p>
+-  }
++export function ApplianceImageGallery({ images, alt }: {
++  images: ApplianceGalleryImage[]
++  alt: string
++}) {
++  const [index, setIndex] = useState<number | null>(null)
++  if (!images.length) return null
+ 
+   return (
+     <>
+       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+-        {images.map((image, index) => (
+-          <button
+-            key={image.id}
+-            type="button"
+-            onClick={() => openAt(index)}
+-            className="block overflow-hidden rounded-md border border-border bg-muted text-left transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+-          >
+-            <Image
+-              src={image.photo_url}
+-              alt={`${alt} photo ${index + 1}`}
+-              width={320}
+-              height={320}
+-              className="aspect-square w-full cursor-zoom-in object-cover"
+-            />
++        {images.map((image, i) => (
++          <button key={image.id} type="button" onClick={() => setIndex(i)}
++            className="overflow-hidden rounded-md border bg-muted hover:shadow-md focus-visible:ring-2">
++            <Image src={image.photo_url} alt={`${alt} photo ${i + 1}`}
++              width={320} height={320} className="aspect-square w-full cursor-zoom-in object-cover" />
+           </button>
+         ))}
+       </div>
+-
+-      <Dialog open={open} onOpenChange={handleOpenChange}>
+-        <DialogContent
+-          className="flex max-h-[min(92dvh,100%)] w-[calc(100%-1rem)] max-w-5xl flex-col gap-3 p-4 sm:p-6"
+-          aria-describedby={undefined}
+-        >
+-          <DialogHeader className="shrink-0 space-y-1 pr-8 text-left">
+-            <DialogTitle className="text-base font-medium">
+-              Photo {activeIndex + 1} of {images.length}
+-            </DialogTitle>
+-          </DialogHeader>
+-
+-          <div
+-            className={cn(
+-              'relative min-h-[40dvh] flex-1 rounded-md border border-border bg-muted/40',
+-              zoomed
+-                ? 'max-h-[min(70dvh,100%)] overflow-auto'
+-                : 'flex items-center justify-center overflow-hidden',
+-            )}
+-          >
+-            {active ? (
+-              <button
+-                type="button"
+-                className={cn(
+-                  'block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+-                  zoomed
+-                    ? 'min-w-full min-h-full cursor-zoom-out p-2'
+-                    : 'h-full w-full cursor-zoom-in p-2',
+-                )}
+-                onClick={() => setZoomed((value) => !value)}
+-                aria-label={zoomed ? 'Zoom out to fit' : 'Zoom in to 200%'}
+-              >
+-                <Image
+-                  src={active.photo_url}
+-                  alt={`${alt} full size`}
+-                  width={1600}
+-                  height={1600}
+-                  unoptimized
+-                  className={cn(
+-                    'mx-auto object-contain',
+-                    zoomed
+-                      ? 'min-h-[140%] min-w-[200%] max-w-none'
+-                      : 'max-h-[min(65dvh,100%)] w-auto max-w-full',
+-                  )}
+-                />
+-              </button>
+-            ) : null}
+-          </div>
+-
+-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+-            <div className="flex flex-wrap gap-2">
+-              <Button
+-                type="button"
+-                variant="outline"
+-                size="sm"
+-                disabled={activeIndex === 0}
+-                onClick={goPrev}
+-              >
+-                <ChevronLeft className="mr-1 h-4 w-4" />
+-                Previous
+-              </Button>
+-              <Button
+-                type="button"
+-                variant="outline"
+-                size="sm"
+-                disabled={activeIndex >= images.length - 1}
+-                onClick={goNext}
+-              >
+-                Next
+-                <ChevronRight className="ml-1 h-4 w-4" />
+-              </Button>
+-            </div>
+-            <Button
+-              type="button"
+-              variant="secondary"
+-              size="sm"
+-              onClick={() => setZoomed((value) => !value)}
+-            >
+-              {zoomed ? (
+-                <>
+-                  <ZoomOut className="mr-1 h-4 w-4" />
+-                  Fit
+-                </>
+-              ) : (
+-                <>
+-                  <ZoomIn className="mr-1 h-4 w-4" />
+-                  200% zoom
+-                </>
+-              )}
+-            </Button>
+-          </div>
+-        </DialogContent>
+-      </Dialog>
++      {index !== null && (
++        <PhotoViewer urls={images.map(image => image.photo_url)} alt={alt}
++          index={index} onClose={() => setIndex(null)} />
++      )}
+     </>
+   )
+-}
+\ No newline at end of file
++}
+diff --git a/components/appliance-image-sequence-editor.tsx b/components/appliance-image-sequence-editor.tsx
+index 0645a95daacd6b54a6de3ea180258b92d58968e1..034019a9ba42190e85e92a8d345db28cdaa75083 100644
+--- a/components/appliance-image-sequence-editor.tsx
++++ b/components/appliance-image-sequence-editor.tsx
+@@ -1,185 +1,156 @@
+ 'use client'
+ 
+ import Image from 'next/image'
+-import { useEffect, useMemo } from 'react'
+-import { Button } from '@/components/ui/button'
++import { useEffect, useId, useRef, useState } from 'react'
++import {
++  closestCenter, DndContext, KeyboardSensor, MouseSensor, TouchSensor,
++  useSensor, useSensors,
++} from '@dnd-kit/core'
++import {
++  arrayMove, rectSortingStrategy, SortableContext,
++  sortableKeyboardCoordinates, useSortable,
++} from '@dnd-kit/sortable'
++import { CSS } from '@dnd-kit/utilities'
++import { Ellipsis, ImagePlus, Undo2 } from 'lucide-react'
++import { PhotoViewer } from '@/components/appliance-image-gallery'
++import {
++  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
++  DropdownMenuSeparator, DropdownMenuTrigger,
++} from '@/components/ui/dropdown-menu'
+ import { cn } from '@/lib/utils'
+ 
+ export type ApplianceImageSequenceItem =
+   | { kind: 'existing'; id: string; url: string }
+-  | { kind: 'new'; file: File }
++  | { kind: 'new'; id: string; file: File; url: string }
+ 
+-function makeCover(
+-  items: ApplianceImageSequenceItem[],
+-  index: number,
+-): ApplianceImageSequenceItem[] {
+-  if (index <= 0 || index >= items.length) return items
+-  const next = [...items]
+-  const [item] = next.splice(index, 1)
+-  next.unshift(item)
+-  return next
+-}
+-
+-function moveItem(
+-  items: ApplianceImageSequenceItem[],
+-  index: number,
+-  direction: -1 | 1,
+-): ApplianceImageSequenceItem[] {
+-  const target = index + direction
+-  if (target < 0 || target >= items.length) return items
+-  const next = [...items]
+-  ;[next[index], next[target]] = [next[target], next[index]]
+-  return next
+-}
++type Item = ApplianceImageSequenceItem
+ 
+-function removeAt(
+-  items: ApplianceImageSequenceItem[],
+-  index: number,
+-): ApplianceImageSequenceItem[] {
+-  return items.filter((_, i) => i !== index)
+-}
+-
+-function itemKey(item: ApplianceImageSequenceItem, index: number): string {
+-  if (item.kind === 'existing') return `existing-${item.id}`
+-  return `new-${item.file.name}-${item.file.size}-${item.file.lastModified}-${index}`
+-}
+-
+-type ApplianceImageSequenceEditorProps = {
+-  items: ApplianceImageSequenceItem[]
+-  onChange: (items: ApplianceImageSequenceItem[]) => void
+-  onRemoveExisting?: (id: string) => void
+-  removingImageId?: string | null
+-  className?: string
++function PhotoTile({ item, index, count, preview, move, remove, disabled }: {
++  item: Item
++  index: number
++  count: number
++  preview: () => void
++  move: (to: number) => void
++  remove: () => void
++  disabled: boolean
++}) {
++  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
++    useSortable({ id: item.id, disabled })
++  const number = index + 1
++  return (
++    <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }}
++      className={cn('relative aspect-square min-w-0 rounded-lg bg-muted', isDragging && 'z-20 shadow-xl')}>
++      <button type="button" ref={setActivatorNodeRef} {...attributes} {...listeners}
++        aria-label={`Preview or reorder photo ${number}`} disabled={disabled}
++        onClick={preview} onContextMenu={event => event.preventDefault()}
++        className={cn('absolute inset-0 w-full cursor-grab select-none overflow-hidden rounded-lg border focus-visible:ring-2',
++          isDragging && 'scale-[1.04] cursor-grabbing ring-2 ring-white')}>
++        <Image src={item.url} alt="" draggable={false} fill sizes="(max-width: 640px) 45vw, 180px"
++          unoptimized={item.kind === 'new'} className="pointer-events-none object-cover" />
++        <span className="absolute bottom-2 left-2 rounded-md bg-black/70 px-2 py-1 text-xs font-medium text-white">
++          {index === 0 ? 'Cover' : number}
++        </span>
++      </button>
++      <DropdownMenu>
++        <DropdownMenuTrigger asChild>
++          <button type="button" aria-label={`Photo ${number} options`} disabled={disabled}
++            className="absolute right-2 top-2 grid size-10 place-items-center rounded-full bg-black/65 text-white hover:bg-black/85">
++            <Ellipsis size={19} />
++          </button>
++        </DropdownMenuTrigger>
++        <DropdownMenuContent align="end" className="min-w-40 [&_[role=menuitem]]:min-h-10">
++          {index > 0 && <DropdownMenuItem onSelect={() => move(0)}>Make cover</DropdownMenuItem>}
++          <DropdownMenuItem disabled={!index} onSelect={() => move(index - 1)}>Move earlier</DropdownMenuItem>
++          <DropdownMenuItem disabled={number === count} onSelect={() => move(index + 1)}>Move later</DropdownMenuItem>
++          <DropdownMenuSeparator />
++          <DropdownMenuItem className="text-[#B02030] dark:text-red-400" onSelect={remove}>Remove photo</DropdownMenuItem>
++        </DropdownMenuContent>
++      </DropdownMenu>
++    </div>
++  )
+ }
+ 
+-export function ApplianceImageSequenceEditor({
+-  items,
+-  onChange,
+-  onRemoveExisting,
+-  removingImageId,
+-  className,
+-}: ApplianceImageSequenceEditorProps) {
+-  const newPreviewUrls = useMemo(() => {
+-    const map = new Map<number, string>()
+-    items.forEach((item, index) => {
+-      if (item.kind === 'new') {
+-        map.set(index, URL.createObjectURL(item.file))
++export function ApplianceImageSequenceEditor({ items, onChange, disabled = false }: {
++  items: Item[]
++  onChange: (items: Item[]) => void
++  disabled?: boolean
++}) {
++  const id = useId()
++  const input = useRef<HTMLInputElement>(null)
++  const [preview, setPreview] = useState<number | null>(null)
++  const [undo, setUndo] = useState<{ before: Item[]; after: Item[] } | null>(null)
++  const localUrls = useRef(new Set<string>())
++  useEffect(() => {
++    const urls = localUrls.current
++    return () => urls.forEach(url => URL.revokeObjectURL(url))
++  }, [])
++  useEffect(() => {
++    const retained = new Set(items.map(item => item.url))
++    if (undo?.after === items) undo.before.forEach(item => retained.add(item.url))
++    localUrls.current.forEach(url => {
++      if (!retained.has(url)) {
++        URL.revokeObjectURL(url)
++        localUrls.current.delete(url)
+       }
+     })
+-    return map
+-  }, [items])
+-
+-  useEffect(() => {
+-    return () => {
+-      newPreviewUrls.forEach((url) => URL.revokeObjectURL(url))
+-    }
+-  }, [newPreviewUrls])
+-
+-  if (items.length === 0) {
+-    return (
+-      <p className="text-sm text-muted-foreground">
+-        No images yet. Add photos below.
+-      </p>
+-    )
++  }, [items, undo])
++  const sensors = useSensors(
++    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
++    useSensor(TouchSensor, { activationConstraint: { delay: 230, tolerance: 8 } }),
++    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
++  )
++  function change(after: Item[]) {
++    if (disabled) return
++    setUndo({ before: items, after })
++    onChange(after)
++  }
++  function move(from: number, to: number) {
++    if (from >= 0 && to >= 0 && to < items.length && from !== to) change(arrayMove(items, from, to))
+   }
+ 
+   return (
+-    <ul className={cn('grid grid-cols-1 gap-3 sm:grid-cols-2', className)}>
+-      {items.map((item, index) => {
+-        const previewSrc =
+-          item.kind === 'existing' ? item.url : newPreviewUrls.get(index)
+-        const label =
+-          item.kind === 'existing'
+-            ? 'Saved photo'
+-            : item.file.name
+-        const isRemoving = item.kind === 'existing' && removingImageId === item.id
+-
+-        return (
+-          <li
+-            key={itemKey(item, index)}
+-            className={cn(
+-              'flex gap-3 rounded-md border border-border bg-card p-2',
+-              index === 0 && 'ring-1 ring-primary/40',
+-            )}
+-          >
+-            <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-md border border-border bg-muted">
+-              {previewSrc ? (
+-                <Image
+-                  src={previewSrc}
+-                  alt={label}
+-                  width={80}
+-                  height={80}
+-                  unoptimized
+-                  className="h-full w-full object-cover"
+-                />
+-              ) : null}
+-              {index === 0 ? (
+-                <span className="absolute bottom-0 left-0 right-0 bg-primary/90 px-1 py-0.5 text-center text-[10px] font-medium text-primary-foreground">
+-                  Cover
+-                </span>
+-              ) : null}
+-            </div>
+-            <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
+-              <p className="truncate text-xs text-muted-foreground" title={label}>
+-                {label}
+-                {item.kind === 'new' ? (
+-                  <span className="text-foreground"> · pending upload</span>
+-                ) : null}
+-              </p>
+-              <div className="flex flex-wrap gap-1">
+-                {index > 0 ? (
+-                  <Button
+-                    type="button"
+-                    variant="outline"
+-                    size="sm"
+-                    className="h-7 px-2 text-xs"
+-                    disabled={isRemoving}
+-                    onClick={() => onChange(makeCover(items, index))}
+-                  >
+-                    Make cover
+-                  </Button>
+-                ) : null}
+-                <Button
+-                  type="button"
+-                  variant="outline"
+-                  size="sm"
+-                  className="h-7 px-2 text-xs"
+-                  disabled={index === 0 || isRemoving}
+-                  onClick={() => onChange(moveItem(items, index, -1))}
+-                >
+-                  Up
+-                </Button>
+-                <Button
+-                  type="button"
+-                  variant="outline"
+-                  size="sm"
+-                  className="h-7 px-2 text-xs"
+-                  disabled={index === items.length - 1 || isRemoving}
+-                  onClick={() => onChange(moveItem(items, index, 1))}
+-                >
+-                  Down
+-                </Button>
+-                <Button
+-                  type="button"
+-                  variant="destructive"
+-                  size="sm"
+-                  className="h-7 px-2 text-xs"
+-                  disabled={isRemoving}
+-                  onClick={() => {
+-                    if (item.kind === 'existing' && onRemoveExisting) {
+-                      onRemoveExisting(item.id)
+-                      return
+-                    }
+-                    onChange(removeAt(items, index))
+-                  }}
+-                >
+-                  {isRemoving ? 'Removing…' : 'Remove'}
+-                </Button>
+-              </div>
+-            </div>
+-          </li>
+-        )
+-      })}
+-    </ul>
++    <section aria-label="Photos" className="space-y-3">
++      <div className="flex min-h-9 items-center justify-between">
++        <h3 className="text-sm font-medium">Photos ({items.length})</h3>
++        {undo && undo.after === items && (
++          <button type="button" disabled={disabled} className="flex items-center gap-1 p-2 text-sm"
++            onClick={() => { onChange(undo.before); setUndo(null) }}>
++            <Undo2 size={15} /> Undo
++          </button>
++        )}
++      </div>
++      <p className="text-sm text-muted-foreground">
++        First photo is the cover. Drag to reorder, or press and hold on mobile. Tap a photo to enlarge.
++      </p>
++      <DndContext id={id} sensors={sensors} collisionDetection={closestCenter}
++        onDragEnd={({ active, over }) => {
++          if (over) move(items.findIndex(i => i.id === active.id), items.findIndex(i => i.id === over.id))
++        }}>
++        <SortableContext items={items} strategy={rectSortingStrategy}>
++          <div className="grid grid-cols-2 gap-3 min-[480px]:grid-cols-3 sm:grid-cols-4">
++            {items.map((item, index) => (
++              <PhotoTile key={item.id} item={item} index={index} count={items.length} disabled={disabled}
++                preview={() => setPreview(index)} move={to => move(index, to)}
++                remove={() => change(items.filter(i => i.id !== item.id))} />
++            ))}
++            <button type="button" disabled={disabled} onClick={() => input.current?.click()}
++              className="flex aspect-square flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
++              <ImagePlus /> Add photos
++            </button>
++          </div>
++        </SortableContext>
++      </DndContext>
++      <input hidden ref={input} type="file" accept="image/*" multiple disabled={disabled}
++        onChange={event => {
++          const files = Array.from(event.target.files ?? [])
++          event.target.value = ''
++          if (files.length) change([...items, ...files.map(file => {
++            const url = URL.createObjectURL(file)
++            localUrls.current.add(url)
++            return { kind: 'new' as const, id: url, file, url }
++          })])
++        }} />
++      {preview !== null && <PhotoViewer urls={items.map(item => item.url)} alt="Appliance" index={preview} onClose={() => setPreview(null)} />}
++    </section>
+   )
+-}
+\ No newline at end of file
++}
+diff --git a/components/delete-appliance-dialog.tsx b/components/delete-appliance-dialog.tsx
+index b3ced25d80ada2fe70ab2b6bf5c251ced02d92b0..946a1047dffa24e35b3c6f91941c8000bbf9f97f 100644
+--- a/components/delete-appliance-dialog.tsx
++++ b/components/delete-appliance-dialog.tsx
+@@ -1,7 +1,12 @@
+ 'use client'
+ 
+-import { useState, useTransition } from 'react'
++import { type ReactNode, useRef, useState, useTransition } from 'react'
+ import { useRouter } from 'next/navigation'
++import { Ellipsis, Trash2 } from 'lucide-react'
++import {
++  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
++  DropdownMenuSeparator, DropdownMenuTrigger,
++} from '@/components/ui/dropdown-menu'
+ import { toast } from 'sonner'
+ import { deleteInventoryAppliance } from '@/app/dashboard/inventory/edit/actions'
+ import { Button } from '@/components/ui/button'
+@@ -17,15 +22,22 @@ import {
+ 
+ type DeleteApplianceDialogProps = {
+   applianceId: string
++  disabled?: boolean
++  menu?: boolean
++  children?: ReactNode
+   label?: string
+   variant?: 'destructive' | 'outline'
+ }
+ 
+ export function DeleteApplianceDialog({
+   applianceId,
++  disabled,
++  menu,
++  children,
+   label = 'Delete appliance',
+   variant = 'destructive',
+ }: DeleteApplianceDialogProps) {
++  const trigger = useRef<HTMLButtonElement>(null)
+   const router = useRouter()
+   const [open, setOpen] = useState(false)
+   const [pending, startTransition] = useTransition()
+@@ -48,12 +60,36 @@ export function DeleteApplianceDialog({
+ 
+   return (
+     <Dialog open={open} onOpenChange={setOpen}>
+-      <DialogTrigger asChild>
+-        <Button type="button" variant={variant}>
+-          {label}
+-        </Button>
+-      </DialogTrigger>
+-      <DialogContent>
++      {menu ? (
++        <DropdownMenu modal={false}>
++          <DropdownMenuTrigger asChild>
++            <Button ref={trigger} disabled={disabled} type="button" variant="outline" size="icon"
++              aria-label="More appliance actions">
++              <Ellipsis />
++            </Button>
++          </DropdownMenuTrigger>
++          <DropdownMenuContent align="end" className="min-w-48">
++            {children}
++            {children && <DropdownMenuSeparator />}
++            <DropdownMenuItem
++              className="min-h-10 cursor-pointer text-[#B02030] focus:text-[#B02030] dark:text-red-400 dark:focus:text-red-400"
++              onSelect={() => setOpen(true)}
++            >
++              <Trash2 /> {label}
++            </DropdownMenuItem>
++          </DropdownMenuContent>
++        </DropdownMenu>
++      ) : (
++        <DialogTrigger asChild>
++          <Button type="button" variant={variant}>{label}</Button>
++        </DialogTrigger>
++      )}
++      <DialogContent onCloseAutoFocus={(event) => {
++        if (trigger.current) {
++          event.preventDefault()
++          trigger.current.focus()
++        }
++      }}>
+         <DialogHeader>
+           <DialogTitle>Delete this appliance?</DialogTitle>
+           <DialogDescription>
+diff --git a/lib/images/compress.ts b/lib/images/compress.ts
+index 006856ee81c627e9fd7399f3c1b35de147199cdb..d81e138286b4dabacd7a6565e08febd6c6ea1d22 100644
+--- a/lib/images/compress.ts
++++ b/lib/images/compress.ts
+@@ -32,3 +32,11 @@ export async function compressImageForUpload(file: File): Promise<File> {
+ export async function compressImagesForUpload(files: File[]): Promise<File[]> {
+   return Promise.all(files.map((file) => compressImageForUpload(file)))
+ }
++
++
++/** Keep local previews at full resolution until submit. Preserve upload order. */
++export async function appendInventoryPhotos(data: FormData, files: File[]) {
++  data.delete('images')
++  const prepared = await compressImagesForUpload(files).catch(() => files)
++  for (const file of prepared) data.append('images', file)
++}
+diff --git a/lib/inventory/appliance-dual-write.ts b/lib/inventory/appliance-dual-write.ts
+index 866d17cd3b27d738fc0b0db11c2e8b4c51ec7c70..9af8ad59d21ac149961cbe319492282c16a3d161 100644
+--- a/lib/inventory/appliance-dual-write.ts
++++ b/lib/inventory/appliance-dual-write.ts
+@@ -250,16 +250,62 @@ async function applyImageOrderFromForm(
+   return uploaded
+ }
+ 
+-async function deleteStorageByPublicUrl(
+-  supabase: Awaited<ReturnType<typeof createClient>>,
+-  publicUrl: string,
+-): Promise<void> {
+-  const path = storagePathFromPublicUrl(publicUrl)
+-  if (!path) return
++type InventoryClient = Awaited<ReturnType<typeof createClient>>
++
++// Never infer deletion from a missing sequence. Legacy callers can omit imageOrder.
++async function validateRemovals(supabase: InventoryClient, applianceId: string, data: FormData) {
++  const ids = data.getAll('removedImageId').map(String)
++  if (!ids.length) return []
++  const kept = getImageOrderTokens(data)
++    .filter((token: string) => token.startsWith('existing:'))
++    .map((token: string) => token.slice('existing:'.length))
++  const submitted = new Set([...kept, ...ids])
++  const { data: rows, error } = await supabase.from('appliance_images')
++    .select('id, photo_url').eq('appliance_id', applianceId)
++  if (error || !rows || submitted.size !== ids.length + kept.length ||
++      rows.length !== submitted.size || rows.some(row => !submitted.has(row.id))) {
++    throw new Error('The photo list changed. Reload this appliance before removing photos.')
++  }
++
++  const removed = rows.filter(row => ids.includes(row.id))
++  if (removed.some(row => rows.some(other => other.id !== row.id && other.photo_url === row.photo_url))) {
++    throw new Error('Photos share a file. Resolve the duplicate before removing it.')
++  }
++  return removed
++}
+ 
+-  const { error } = await supabase.storage.from(STORAGE_BUCKET).remove([path])
++async function commitRemovals(
++  supabase: InventoryClient,
++  applianceId: string,
++  removed: Array<{ id: string; photo_url: string }>,
++): Promise<string | undefined> {
++  if (!removed.length) return
++  const urls = removed.map(row => row.photo_url)
++  const { data: mirrors, error: mirrorError } = await supabase.from('product_images')
++    .delete().eq('product_id', applianceId).in('photo_url', urls).select('*')
++  if (mirrorError) throw new Error('Failed to remove storefront photos. Reload before retrying.')
++
++  const { error } = await supabase.from('appliance_images').delete()
++    .eq('appliance_id', applianceId).in('id', removed.map(row => row.id))
+   if (error) {
+-    throw new Error(`Storage delete failed: ${error.message}`)
++    if (mirrors?.length) {
++      const { error: restoreError } = await supabase.from('product_images').insert(mirrors)
++      if (restoreError) throw new Error('Failed to restore storefront photos. Check both galleries.')
++    }
++    throw new Error('Failed to remove appliance photos. Reload before retrying.')
++  }
++
++  // Storage is irreversible. Only clean up this appliance's own original files.
++  const paths = urls.map(storagePathFromPublicUrl).filter((path): path is string =>
++    !!path && path.startsWith(`${applianceId}/original/`) && path.split('/').length === 3 &&
++    !path.includes('..') && !path.endsWith('/'))
++  if (paths.length) {
++    try {
++      const result = await supabase.storage.from(STORAGE_BUCKET).remove(paths)
++      if (result.error) return 'Photos removed, but storage cleanup failed.'
++    } catch {
++      return 'Photos removed, but storage cleanup failed.'
++    }
+   }
+ }
+ 
+@@ -370,13 +416,14 @@ export async function createApplianceDualWrite(
+ export async function updateApplianceDualWrite(
+   applianceId: string,
+   formData: FormData,
+-): Promise<{ uploadedImages: number }> {
++): Promise<{ uploadedImages: number; cleanupWarning?: string }> {
+   const { supabase } = await requireAuthUser()
+   const existing = await getApplianceById(applianceId)
+   if (!existing) {
+     throw new Error('Appliance not found.')
+   }
+ 
++  const removed = await validateRemovals(supabase, applianceId, formData)
+   const productPayload = buildProductPayload(formData)
+   const resolvedStatus = resolveApplianceStatus(
+     existing.lifecycle_state,
+@@ -423,54 +470,9 @@ export async function updateApplianceDualWrite(
+     }
+   }
+ 
++  const cleanupWarning = await commitRemovals(supabase, applianceId, removed)
+   revalidateInventoryPaths(applianceId)
+-  return { uploadedImages }
+-}
+-
+-/** Remove one image from appliance + product mirror and storage. */
+-export async function removeApplianceImageDualWrite(
+-  imageId: string,
+-): Promise<void> {
+-  const { supabase } = await requireAuthUser()
+-
+-  const { data: imageRow, error: fetchError } = await supabase
+-    .from('appliance_images')
+-    .select('id, appliance_id, photo_url')
+-    .eq('id', imageId)
+-    .maybeSingle()
+-
+-  if (fetchError) {
+-    throw new Error(`Failed to load appliance image: ${fetchError.message}`)
+-  }
+-  if (!imageRow) {
+-    throw new Error('Appliance image not found.')
+-  }
+-
+-  const applianceId = String(imageRow.appliance_id)
+-  const photoUrl = String(imageRow.photo_url)
+-
+-  await deleteStorageByPublicUrl(supabase, photoUrl)
+-
+-  const { error: applianceImageError } = await supabase
+-    .from('appliance_images')
+-    .delete()
+-    .eq('id', imageId)
+-  if (applianceImageError) {
+-    throw new Error(
+-      `Appliance image delete failed: ${applianceImageError.message}`,
+-    )
+-  }
+-
+-  const { error: productImageError } = await supabase
+-    .from('product_images')
+-    .delete()
+-    .eq('product_id', applianceId)
+-    .eq('photo_url', photoUrl)
+-  if (productImageError) {
+-    throw new Error(`Product image delete failed: ${productImageError.message}`)
+-  }
+-
+-  revalidateInventoryPaths(applianceId)
++  return { uploadedImages, cleanupWarning }
+ }
+ 
+ /** Delete appliance, mirrored product, images, and storage objects (shared id). */
+diff --git a/package-lock.json b/package-lock.json
+index f27ff1dccbe690507afbb59b0149fab731af6a43..88a8025c92fdebe7ad73e5202b2a30f5845d7ddb 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -8,6 +8,9 @@
+       "name": "asu-admin",
+       "version": "0.1.0",
+       "dependencies": {
++        "@dnd-kit/core": "^6.3.1",
++        "@dnd-kit/sortable": "^10.0.0",
++        "@dnd-kit/utilities": "^3.2.2",
+         "@google/generative-ai": "^0.24.1",
+         "@radix-ui/react-dialog": "^1.1.15",
+         "@radix-ui/react-dropdown-menu": "^2.1.16",
+@@ -27,7 +30,8 @@
+         "react": "19.2.0",
+         "react-dom": "19.2.0",
+         "sonner": "^2.0.7",
+-        "tailwind-merge": "^3.5.0"
++        "tailwind-merge": "^3.5.0",
++        "yet-another-react-lightbox": "^3.33.2"
+       },
+       "devDependencies": {
+         "@tailwindcss/postcss": "^4",
+@@ -294,6 +298,59 @@
+         "node": ">=6.9.0"
+       }
+     },
++    "node_modules/@dnd-kit/accessibility": {
++      "version": "3.1.1",
++      "resolved": "https://registry.npmjs.org/@dnd-kit/accessibility/-/accessibility-3.1.1.tgz",
++      "integrity": "sha512-2P+YgaXF+gRsIihwwY1gCsQSYnu9Zyj2py8kY5fFvUM1qm2WA2u639R6YNVfU4GWr+ZM5mqEsfHZZLoRONbemw==",
++      "license": "MIT",
++      "dependencies": {
++        "tslib": "^2.0.0"
++      },
++      "peerDependencies": {
++        "react": ">=16.8.0"
++      }
++    },
++    "node_modules/@dnd-kit/core": {
++      "version": "6.3.1",
++      "resolved": "https://registry.npmjs.org/@dnd-kit/core/-/core-6.3.1.tgz",
++      "integrity": "sha512-xkGBRQQab4RLwgXxoqETICr6S5JlogafbhNsidmrkVv2YRs5MLwpjoF2qpiGjQt8S9AoxtIV603s0GIUpY5eYQ==",
++      "license": "MIT",
++      "dependencies": {
++        "@dnd-kit/accessibility": "^3.1.1",
++        "@dnd-kit/utilities": "^3.2.2",
++        "tslib": "^2.0.0"
++      },
++      "peerDependencies": {
++        "react": ">=16.8.0",
++        "react-dom": ">=16.8.0"
++      }
++    },
++    "node_modules/@dnd-kit/sortable": {
++      "version": "10.0.0",
++      "resolved": "https://registry.npmjs.org/@dnd-kit/sortable/-/sortable-10.0.0.tgz",
++      "integrity": "sha512-+xqhmIIzvAYMGfBYYnbKuNicfSsk4RksY2XdmJhT+HAC01nix6fHCztU68jooFiMUB01Ky3F0FyOvhG/BZrWkg==",
++      "license": "MIT",
++      "dependencies": {
++        "@dnd-kit/utilities": "^3.2.2",
++        "tslib": "^2.0.0"
++      },
++      "peerDependencies": {
++        "@dnd-kit/core": "^6.3.0",
++        "react": ">=16.8.0"
++      }
++    },
++    "node_modules/@dnd-kit/utilities": {
++      "version": "3.2.2",
++      "resolved": "https://registry.npmjs.org/@dnd-kit/utilities/-/utilities-3.2.2.tgz",
++      "integrity": "sha512-+MKAJEOfaBe5SmV6t34p80MMKhjvUz0vRrvVJbPT0WElzaOJ/1xs+D+KDv+tD/NE5ujfrChEcshd4fLn0wpiqg==",
++      "license": "MIT",
++      "dependencies": {
++        "tslib": "^2.0.0"
++      },
++      "peerDependencies": {
++        "react": ">=16.8.0"
++      }
++    },
+     "node_modules/@emnapi/core": {
+       "version": "1.6.0",
+       "resolved": "https://registry.npmjs.org/@emnapi/core/-/core-1.6.0.tgz",
+@@ -8228,6 +8285,32 @@
+       "dev": true,
+       "license": "ISC"
+     },
++    "node_modules/yet-another-react-lightbox": {
++      "version": "3.33.2",
++      "resolved": "https://registry.npmjs.org/yet-another-react-lightbox/-/yet-another-react-lightbox-3.33.2.tgz",
++      "integrity": "sha512-cbNhjcWfadaQXfrJh5iP9YMJFGC03Q7YIhG9OTH2hm0ZPW02fhroc5H4yHwA1Dm/pnhx7zgx+ra6dpwdRiPQYA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=14"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/igordanchenko"
++      },
++      "peerDependencies": {
++        "@types/react": "^16 || ^17 || ^18 || ^19",
++        "@types/react-dom": "^16 || ^17 || ^18 || ^19",
++        "react": "^16.8.0 || ^17 || ^18 || ^19",
++        "react-dom": "^16.8.0 || ^17 || ^18 || ^19"
++      },
++      "peerDependenciesMeta": {
++        "@types/react": {
++          "optional": true
++        },
++        "@types/react-dom": {
++          "optional": true
++        }
++      }
++    },
+     "node_modules/yocto-queue": {
+       "version": "0.1.0",
+       "resolved": "https://registry.npmjs.org/yocto-queue/-/yocto-queue-0.1.0.tgz",
+diff --git a/package.json b/package.json
+index 1cd27ae523065e40bf772a21951e4bc8036632b1..6b96be29cb33dedaa563529ae95b5382ab1ef4f2 100644
+--- a/package.json
++++ b/package.json
+@@ -9,6 +9,9 @@
+     "lint": "eslint"
+   },
+   "dependencies": {
++    "@dnd-kit/core": "^6.3.1",
++    "@dnd-kit/sortable": "^10.0.0",
++    "@dnd-kit/utilities": "^3.2.2",
+     "@google/generative-ai": "^0.24.1",
+     "@radix-ui/react-dialog": "^1.1.15",
+     "@radix-ui/react-dropdown-menu": "^2.1.16",
+@@ -28,7 +31,8 @@
+     "react": "19.2.0",
+     "react-dom": "19.2.0",
+     "sonner": "^2.0.7",
+-    "tailwind-merge": "^3.5.0"
++    "tailwind-merge": "^3.5.0",
++    "yet-another-react-lightbox": "^3.33.2"
+   },
+   "devDependencies": {
+     "@tailwindcss/postcss": "^4",

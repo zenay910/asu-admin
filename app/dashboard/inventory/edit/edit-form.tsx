@@ -1,9 +1,12 @@
 'use client'
 
-import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from 'react'
-import { useFormStatus } from 'react-dom'
+import { useActionState, useEffect, useMemo, useState } from 'react'
+import { Archive, Eye, EyeOff } from 'lucide-react'
+import { ApplianceListingBadges } from '@/components/appliance-listing-badges'
+import { DeleteApplianceDialog } from '@/components/delete-appliance-dialog'
+import { PageHeader } from '@/components/page-header'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { useRouter } from 'next/navigation'
-import { toast } from 'sonner'
 import {
   ApplianceImageSequenceEditor,
   type ApplianceImageSequenceItem,
@@ -13,11 +16,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { useScrollToFormBanner } from '@/lib/hooks/use-scroll-to-form-banner'
-import { compressImagesForUpload } from '@/lib/images/compress'
+import { appendInventoryPhotos } from '@/lib/images/compress'
 import { isShowroomListing } from '@/lib/inventory/lifecycle'
 import type { ApplianceStatus, LifecycleState } from '@/lib/types/inventory'
 import {
-  removeApplianceImage,
   updateInventoryItem,
 } from './actions'
 import {
@@ -119,65 +121,12 @@ function clearFieldValidity(e: React.FormEvent<HTMLInputElement>) {
   e.currentTarget.setCustomValidity('')
 }
 
-function LegacySubmitButton() {
-  const { pending } = useFormStatus()
-
-  return (
-    <Button type="submit" disabled={pending}>
-      {pending ? 'Updating...' : 'Save changes'}
-    </Button>
-  )
-}
-
-function ShowroomListingSubmitActions({
-  listingStatus,
-}: {
-  listingStatus: ApplianceStatus | null
-}) {
-  const { pending } = useFormStatus()
-
-  return (
-    <>
-      <Button
-        type="submit"
-        name="listing_action"
-        value="save"
-        disabled={pending}
-      >
-        {pending ? 'Updating...' : 'Save changes'}
-      </Button>
-      {listingStatus === 'Draft' ? (
-        <Button
-          type="submit"
-          name="listing_action"
-          value="publish"
-          disabled={pending}
-        >
-          {pending ? 'Updating...' : 'Publish listing'}
-        </Button>
-      ) : null}
-      {listingStatus === 'Published' ? (
-        <Button
-          type="submit"
-          name="listing_action"
-          value="unpublish"
-          disabled={pending}
-        >
-          {pending ? 'Updating...' : 'Unpublish'}
-        </Button>
-      ) : null}
-      <Button
-        type="submit"
-        name="listing_action"
-        value="archive"
-        variant="outline"
-        disabled={pending}
-      >
-        {pending ? 'Updating...' : 'Archive'}
-      </Button>
-    </>
-  )
-}
+const saveLabels = {
+  save: 'Save changes',
+  publish: 'Save and publish',
+  unpublish: 'Save and unpublish',
+  archive: 'Save and archive',
+} as const
 
 export default function EditInventoryForm({
   applianceId,
@@ -190,26 +139,36 @@ export default function EditInventoryForm({
 }) {
   const router = useRouter()
   const initialValues = toInitialValues(initialAppliance)
-  const [state, formAction] = useActionState(
-    (prevState: InventoryFormState, formData: FormData) =>
-      updateInventoryItem(prevState, formData, applianceId),
-    {
-      ...initialInventoryFormState,
-      values: initialValues,
-    },
-  )
+  const [intent, setIntent] = useState<keyof typeof saveLabels>('save')
   const initialImageSequence = useMemo(
     () => toInitialImageSequence(initialAppliance),
     [initialAppliance],
   )
   const [imageSequence, setImageSequence] =
     useState<ApplianceImageSequenceItem[]>(initialImageSequence)
-  const [uploadError, setUploadError] = useState<string | null>(null)
-  const [removingImageId, setRemovingImageId] = useState<string | null>(null)
-  const [, startRemoveTransition] = useTransition()
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [state, formAction, pending] = useActionState(
+    async (previous: InventoryFormState, data: FormData) => {
+      const files: File[] = []
+      const retained = new Set<string>()
+      for (const item of imageSequence) {
+        if (item.kind === 'existing') {
+          retained.add(item.id)
+          data.append('imageOrder', `existing:${item.id}`)
+        } else {
+          data.append('imageOrder', `new:${files.length}`)
+          files.push(item.file)
+        }
+      }
+      for (const image of initialImageSequence) {
+        if (!retained.has(image.id)) data.append('removedImageId', image.id)
+      }
+      await appendInventoryPhotos(data, files)
+      return updateInventoryItem(previous, data, applianceId)
+    },
+    { ...initialInventoryFormState, values: initialValues },
+  )
   const statusBannerRef = useScrollToFormBanner(
-    Boolean(state.error || state.success || uploadError),
+    Boolean(state.error || state.success),
   )
 
   useEffect(() => {
@@ -218,90 +177,47 @@ export default function EditInventoryForm({
 
   useEffect(() => {
     if (!state.success) return
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ''
-    }
-    setImageSequence((prev) =>
-      prev.filter((item) => item.kind === 'existing'),
-    )
+    setIntent('save')
     router.refresh()
-  }, [state.success, router])
-
-  const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.currentTarget.files || [])
-    setUploadError(null)
-    if (files.length === 0) return
-
-    try {
-      const compressed = await compressImagesForUpload(files)
-      setImageSequence((prev) => [
-        ...prev,
-        ...compressed.map((file) => ({ kind: 'new' as const, file })),
-      ])
-    } catch {
-      setImageSequence((prev) => [
-        ...prev,
-        ...files.map((file) => ({ kind: 'new' as const, file })),
-      ])
-    }
-
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ''
-    }
-  }
-
-  const handleRemoveExistingImage = (imageId: string) => {
-    setUploadError(null)
-    setRemovingImageId(imageId)
-    startRemoveTransition(async () => {
-      try {
-        await removeApplianceImage(imageId)
-        setImageSequence((prev) =>
-          prev.filter(
-            (item) => !(item.kind === 'existing' && item.id === imageId),
-          ),
-        )
-        toast.success('Image removed')
-        router.refresh()
-      } catch (error) {
-        const message =
-          error instanceof Error ? error.message : 'Failed to remove image'
-        setUploadError(message)
-        toast.error(message)
-      } finally {
-        setRemovingImageId(null)
-      }
-    })
-  }
-
-  const handleFormAction = async (formData: FormData) => {
-    formData.delete('images')
-    formData.delete('imageOrder')
-
-    const newFiles: File[] = []
-    for (const item of imageSequence) {
-      if (item.kind === 'existing') {
-        formData.append('imageOrder', `existing:${item.id}`)
-      } else {
-        const fileIndex = newFiles.length
-        newFiles.push(item.file)
-        formData.append('imageOrder', `new:${fileIndex}`)
-      }
-    }
-
-    for (const file of newFiles) {
-      formData.append('images', file)
-    }
-
-    formAction(formData)
-  }
+  }, [state, router])
 
   const canPublish = lifecycleState === 'Listed'
   const listingStatus = (initialAppliance?.status as ApplianceStatus | null) ?? 'Draft'
   const showroomListing = isShowroomListing(lifecycleState, listingStatus)
 
   return (
-    <form action={handleFormAction} className="space-y-5">
+    <form action={formAction} className="space-y-5">
+      <PageHeader
+        title="Edit appliance"
+        description={initialAppliance?.title}
+        actions={
+          <>
+            <ApplianceListingBadges lifecycleState={lifecycleState} status={listingStatus} />
+            <DeleteApplianceDialog menu disabled={pending} applianceId={applianceId}>
+              {showroomListing && (
+                <>
+                  <DropdownMenuItem disabled={pending} className="min-h-10 cursor-pointer"
+                    onSelect={() => setIntent(listingStatus === 'Draft' ? 'publish' : 'unpublish')}>
+                    {listingStatus === 'Draft' ? <><Eye /> Publish listing</> : <><EyeOff /> Unpublish</>}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={pending} className="min-h-10 cursor-pointer"
+                    onSelect={() => setIntent('archive')}>
+                    <Archive /> Archive
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DeleteApplianceDialog>
+          </>
+        }
+      />
+      {showroomListing && <input type="hidden" name="listing_action" value={intent} />}
+      {showroomListing && intent !== 'save' && (
+        <div role="status" className="flex items-center justify-between gap-2 rounded-md border bg-muted px-4 py-2 text-sm">
+          <span>Saving will {intent} this listing.</span>
+          <button type="button" className="underline" disabled={pending} onClick={() => setIntent('save')}>Undo</button>
+        </div>
+      )}
+      <fieldset disabled={pending} className="min-w-0 space-y-5 rounded-lg border bg-card p-4 shadow-sm sm:p-6">
       <div
         ref={statusBannerRef}
         tabIndex={-1}
@@ -310,12 +226,6 @@ export default function EditInventoryForm({
         {state.error ? (
           <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
             {state.error}
-          </div>
-        ) : null}
-
-        {uploadError ? (
-          <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-950/40 dark:text-red-300">
-            {uploadError}
           </div>
         ) : null}
 
@@ -439,13 +349,6 @@ export default function EditInventoryForm({
           </datalist>
         </div>
       </div>
-
-      {showroomListing ? (
-        <div className="space-y-1">
-          <Label>Listing status</Label>
-          <p className="text-sm text-foreground">{listingStatus}</p>
-        </div>
-      ) : null}
 
       <div
         className={
@@ -595,37 +498,18 @@ export default function EditInventoryForm({
         <FieldError message={state.fieldErrors.description_long} />
       </div>
 
-      <div className="space-y-2">
-        <Label>Images</Label>
-        <p className="text-xs text-muted-foreground">
-          First photo is the inventory list cover. Reorder below or add more
-          photos. Removed saved photos are deleted from storage when you remove
-          them.
-        </p>
-        <ApplianceImageSequenceEditor
-          items={imageSequence}
-          onChange={setImageSequence}
-          onRemoveExisting={handleRemoveExistingImage}
-          removingImageId={removingImageId}
-        />
-        <Input
-          ref={fileInputRef}
-          id="images"
-          type="file"
-          accept="image/*"
-          multiple
-          onChange={handleImageSelect}
-        />
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3 pt-2">
-        {showroomListing ? (
-          <ShowroomListingSubmitActions listingStatus={listingStatus} />
-        ) : (
-          <LegacySubmitButton />
-        )}
-        <Button type="button" variant="outline" onClick={() => router.back()}>
+      <ApplianceImageSequenceEditor items={imageSequence} onChange={setImageSequence} disabled={pending} />
+      <p className="text-xs text-muted-foreground">
+        Changes to photos take effect when you save. Cancel keeps the original gallery.
+      </p>
+      </fieldset>
+      <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-3 border-t bg-background py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:static">
+        <Button type="button" variant="ghost" className="shadow-none hover:shadow-none"
+          disabled={pending} onClick={() => router.back()}>
           Cancel
+        </Button>
+        <Button type="submit" disabled={pending} className="bg-[#1A1E3F] text-white hover:bg-[#30365c]">
+          {pending ? 'Saving…' : saveLabels[showroomListing ? intent : 'save']}
         </Button>
       </div>
     </form>

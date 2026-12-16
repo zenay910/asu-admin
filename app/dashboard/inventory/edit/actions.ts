@@ -4,7 +4,6 @@ import { getApplianceById } from '@/lib/data/appliances'
 import { getRefurbishmentByAppliance } from '@/lib/data/refurbishments'
 import {
   deleteApplianceDualWrite,
-  removeApplianceImageDualWrite,
   updateApplianceDualWrite,
 } from '@/lib/inventory/appliance-dual-write'
 import {
@@ -227,7 +226,7 @@ export async function updateInventoryItem(
   }
 
   try {
-    const { uploadedImages } = await updateApplianceDualWrite(
+    const { uploadedImages, cleanupWarning } = await updateApplianceDualWrite(
       applianceId,
       formData,
     )
@@ -240,7 +239,7 @@ export async function updateInventoryItem(
 
     return {
       error: null,
-      success: successMessage,
+      success: cleanupWarning ? `${successMessage} ${cleanupWarning}` : successMessage,
       createdApplianceId: null,
       values,
       fieldErrors: {},
@@ -257,10 +256,6 @@ export async function updateInventoryItem(
       fieldErrors: buildFieldErrors(message),
     }
   }
-}
-
-export async function removeApplianceImage(imageId: string): Promise<void> {
-  await removeApplianceImageDualWrite(imageId)
 }
 
 export async function deleteInventoryAppliance(applianceId: string): Promise<void> {

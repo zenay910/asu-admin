@@ -250,16 +250,62 @@ async function applyImageOrderFromForm(
   return uploaded
 }
 
-async function deleteStorageByPublicUrl(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  publicUrl: string,
-): Promise<void> {
-  const path = storagePathFromPublicUrl(publicUrl)
-  if (!path) return
+type InventoryClient = Awaited<ReturnType<typeof createClient>>
 
-  const { error } = await supabase.storage.from(STORAGE_BUCKET).remove([path])
+// Never infer deletion from a missing sequence. Legacy callers can omit imageOrder.
+async function validateRemovals(supabase: InventoryClient, applianceId: string, data: FormData) {
+  const ids = data.getAll('removedImageId').map(String)
+  if (!ids.length) return []
+  const kept = getImageOrderTokens(data)
+    .filter((token: string) => token.startsWith('existing:'))
+    .map((token: string) => token.slice('existing:'.length))
+  const submitted = new Set([...kept, ...ids])
+  const { data: rows, error } = await supabase.from('appliance_images')
+    .select('id, photo_url').eq('appliance_id', applianceId)
+  if (error || !rows || submitted.size !== ids.length + kept.length ||
+      rows.length !== submitted.size || rows.some(row => !submitted.has(row.id))) {
+    throw new Error('The photo list changed. Reload this appliance before removing photos.')
+  }
+
+  const removed = rows.filter(row => ids.includes(row.id))
+  if (removed.some(row => rows.some(other => other.id !== row.id && other.photo_url === row.photo_url))) {
+    throw new Error('Photos share a file. Resolve the duplicate before removing it.')
+  }
+  return removed
+}
+
+async function commitRemovals(
+  supabase: InventoryClient,
+  applianceId: string,
+  removed: Array<{ id: string; photo_url: string }>,
+): Promise<string | undefined> {
+  if (!removed.length) return
+  const urls = removed.map(row => row.photo_url)
+  const { data: mirrors, error: mirrorError } = await supabase.from('product_images')
+    .delete().eq('product_id', applianceId).in('photo_url', urls).select('*')
+  if (mirrorError) throw new Error('Failed to remove storefront photos. Reload before retrying.')
+
+  const { error } = await supabase.from('appliance_images').delete()
+    .eq('appliance_id', applianceId).in('id', removed.map(row => row.id))
   if (error) {
-    throw new Error(`Storage delete failed: ${error.message}`)
+    if (mirrors?.length) {
+      const { error: restoreError } = await supabase.from('product_images').insert(mirrors)
+      if (restoreError) throw new Error('Failed to restore storefront photos. Check both galleries.')
+    }
+    throw new Error('Failed to remove appliance photos. Reload before retrying.')
+  }
+
+  // Storage is irreversible. Only clean up this appliance's own original files.
+  const paths = urls.map(storagePathFromPublicUrl).filter((path): path is string =>
+    !!path && path.startsWith(`${applianceId}/original/`) && path.split('/').length === 3 &&
+    !path.includes('..') && !path.endsWith('/'))
+  if (paths.length) {
+    try {
+      const result = await supabase.storage.from(STORAGE_BUCKET).remove(paths)
+      if (result.error) return 'Photos removed, but storage cleanup failed.'
+    } catch {
+      return 'Photos removed, but storage cleanup failed.'
+    }
   }
 }
 
@@ -370,13 +416,14 @@ export async function createApplianceDualWrite(
 export async function updateApplianceDualWrite(
   applianceId: string,
   formData: FormData,
-): Promise<{ uploadedImages: number }> {
+): Promise<{ uploadedImages: number; cleanupWarning?: string }> {
   const { supabase } = await requireAuthUser()
   const existing = await getApplianceById(applianceId)
   if (!existing) {
     throw new Error('Appliance not found.')
   }
 
+  const removed = await validateRemovals(supabase, applianceId, formData)
   const productPayload = buildProductPayload(formData)
   const resolvedStatus = resolveApplianceStatus(
     existing.lifecycle_state,
@@ -423,54 +470,9 @@ export async function updateApplianceDualWrite(
     }
   }
 
+  const cleanupWarning = await commitRemovals(supabase, applianceId, removed)
   revalidateInventoryPaths(applianceId)
-  return { uploadedImages }
-}
-
-/** Remove one image from appliance + product mirror and storage. */
-export async function removeApplianceImageDualWrite(
-  imageId: string,
-): Promise<void> {
-  const { supabase } = await requireAuthUser()
-
-  const { data: imageRow, error: fetchError } = await supabase
-    .from('appliance_images')
-    .select('id, appliance_id, photo_url')
-    .eq('id', imageId)
-    .maybeSingle()
-
-  if (fetchError) {
-    throw new Error(`Failed to load appliance image: ${fetchError.message}`)
-  }
-  if (!imageRow) {
-    throw new Error('Appliance image not found.')
-  }
-
-  const applianceId = String(imageRow.appliance_id)
-  const photoUrl = String(imageRow.photo_url)
-
-  await deleteStorageByPublicUrl(supabase, photoUrl)
-
-  const { error: applianceImageError } = await supabase
-    .from('appliance_images')
-    .delete()
-    .eq('id', imageId)
-  if (applianceImageError) {
-    throw new Error(
-      `Appliance image delete failed: ${applianceImageError.message}`,
-    )
-  }
-
-  const { error: productImageError } = await supabase
-    .from('product_images')
-    .delete()
-    .eq('product_id', applianceId)
-    .eq('photo_url', photoUrl)
-  if (productImageError) {
-    throw new Error(`Product image delete failed: ${productImageError.message}`)
-  }
-
-  revalidateInventoryPaths(applianceId)
+  return { uploadedImages, cleanupWarning }
 }
 
 /** Delete appliance, mirrored product, images, and storage objects (shared id). */

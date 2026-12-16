@@ -32,3 +32,11 @@ export async function compressImageForUpload(file: File): Promise<File> {
 export async function compressImagesForUpload(files: File[]): Promise<File[]> {
   return Promise.all(files.map((file) => compressImageForUpload(file)))
 }
+
+
+/** Keep local previews at full resolution until submit. Preserve upload order. */
+export async function appendInventoryPhotos(data: FormData, files: File[]) {
+  data.delete('images')
+  const prepared = await compressImagesForUpload(files).catch(() => files)
+  for (const file of prepared) data.append('images', file)
+}
