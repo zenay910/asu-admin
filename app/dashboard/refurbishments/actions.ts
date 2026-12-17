@@ -59,6 +59,12 @@ function normalizeReportFields(
     test_mode_used: normalizeNullableField(fields.test_mode_used),
     test_outcome: fields.test_outcome,
     final_results: normalizeNullableField(fields.final_results),
+    symptom_option_ids: fields.symptom_option_ids ?? null,
+    symptom_notes: normalizeNullableField(fields.symptom_notes),
+    repair_option_ids: fields.repair_option_ids ?? null,
+    repair_notes: normalizeNullableField(fields.repair_notes),
+    test_method_option_ids: fields.test_method_option_ids ?? null,
+    test_method_notes: normalizeNullableField(fields.test_method_notes),
   }
 }
 
@@ -206,6 +212,12 @@ export async function completeRefurbishment(
     p_test_mode_used: resolved.fields.test_mode_used,
     p_test_outcome: resolved.fields.test_outcome,
     p_final_results: resolved.fields.final_results,
+    p_symptom_option_ids: resolved.fields.symptom_option_ids,
+    p_symptom_notes: resolved.fields.symptom_notes,
+    p_repair_option_ids: resolved.fields.repair_option_ids,
+    p_repair_notes: resolved.fields.repair_notes,
+    p_test_method_option_ids: resolved.fields.test_method_option_ids,
+    p_test_method_notes: resolved.fields.test_method_notes,
   })
 
   if (error) {

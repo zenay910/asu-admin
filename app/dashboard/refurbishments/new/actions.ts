@@ -267,7 +267,24 @@ export async function createRefurbishmentIntake(
       error instanceof Error
         ? error.message
         : 'Failed to create refurbishment intake.'
-
+    // #region agent log
+    fetch('http://127.0.0.1:7657/ingest/16e57652-f765-46df-bd85-42a63c80c7c8', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Debug-Session-Id': 'fcb97f',
+      },
+      body: JSON.stringify({
+        sessionId: 'fcb97f',
+        runId: 'pre-fix',
+        hypothesisId: 'H4',
+        location: 'app/dashboard/refurbishments/new/actions.ts:catch',
+        message: 'createRefurbishmentIntake failed',
+        data: { message, hadApplianceId: Boolean(applianceId) },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {})
+    // #endregion
     if (applianceId) {
       const existingRefurbishment =
         await getRefurbishmentByAppliance(applianceId)

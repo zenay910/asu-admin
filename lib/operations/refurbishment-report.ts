@@ -18,6 +18,65 @@ export type RefurbishmentReportFields = {
   test_mode_used: string | null
   test_outcome: RefurbishmentTestOutcome | null
   final_results: string | null
+  symptom_option_ids?: string[] | null
+  symptom_notes?: string | null
+  repair_option_ids?: string[] | null
+  repair_notes?: string | null
+  test_method_option_ids?: string[] | null
+  test_method_notes?: string | null
+}
+
+/** Stable catalog ids. Labels stay display-only and are mirrored into legacy text columns. */
+export const REFURBISHMENT_OPTION_CATALOG = [
+  { id: 'symptom.washer.not_draining', kind: 'symptom', machineType: 'Washer', label: 'Not draining' },
+  { id: 'symptom.washer.not_spinning', kind: 'symptom', machineType: 'Washer', label: 'Not spinning' },
+  { id: 'symptom.washer.leaking', kind: 'symptom', machineType: 'Washer', label: 'Leaking' },
+  { id: 'symptom.dryer.no_heat', kind: 'symptom', machineType: 'Dryer', label: 'No heat' },
+  { id: 'symptom.dryer.drum_not_turning', kind: 'symptom', machineType: 'Dryer', label: 'Drum not turning' },
+  { id: 'symptom.dryer.long_dry_time', kind: 'symptom', machineType: 'Dryer', label: 'Long dry time' },
+  { id: 'symptom.shared.no_power', kind: 'symptom', machineType: null, label: 'No power' },
+  { id: 'symptom.shared.noise', kind: 'symptom', machineType: null, label: 'Noise' },
+  { id: 'symptom.shared.no_fault_found', kind: 'symptom', machineType: null, label: 'No fault found' },
+  { id: 'repair.cleared_obstruction', kind: 'repair', machineType: null, label: 'Cleared obstruction' },
+  { id: 'repair.replaced_part', kind: 'repair', machineType: null, label: 'Replaced part' },
+  { id: 'repair.adjusted_component', kind: 'repair', machineType: null, label: 'Adjusted component' },
+  { id: 'repair.cleaned', kind: 'repair', machineType: null, label: 'Cleaned' },
+  { id: 'repair.no_repair_needed', kind: 'repair', machineType: null, label: 'No repair needed' },
+  { id: 'test.shared.diagnostic_mode', kind: 'test_method', machineType: null, label: 'Diagnostic mode' },
+  { id: 'test.shared.full_cycle', kind: 'test_method', machineType: null, label: 'Full cycle' },
+  { id: 'test.washer.drain_spin', kind: 'test_method', machineType: 'Washer', label: 'Drain/spin' },
+  { id: 'test.dryer.heat_cycle', kind: 'test_method', machineType: 'Dryer', label: 'Heat cycle' },
+] as const
+
+type CatalogOption = {
+  id: string
+  kind: 'symptom' | 'repair' | 'test_method'
+  machineType: 'Washer' | 'Dryer' | null
+  label: string
+}
+
+const CATALOG_OPTIONS: readonly CatalogOption[] = REFURBISHMENT_OPTION_CATALOG
+
+const OPTION_BY_LABEL = new Map<string, string>(
+  CATALOG_OPTIONS.map((option) => [option.label, option.id]),
+)
+const OPTION_BY_ID = new Map<string, CatalogOption>(
+  CATALOG_OPTIONS.map((option) => [option.id, option]),
+)
+
+export function catalogIdsForLabels(labels: readonly string[]): string[] {
+  return labels.flatMap((label) => {
+    const id = OPTION_BY_LABEL.get(label)
+    return id ? [id] : []
+  })
+}
+
+export function catalogLabelsForIds(ids: readonly string[] | null | undefined): string[] {
+  if (!ids) return []
+  return ids.flatMap((id) => {
+    const label = OPTION_BY_ID.get(id)?.label
+    return label ? [label] : []
+  })
 }
 
 export const REFURBISHMENT_CLEANING_STATUSES = [

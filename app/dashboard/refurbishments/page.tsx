@@ -13,11 +13,81 @@ import ActiveBayDashboard, {
 } from './active-bay-dashboard'
 
 export default async function RefurbishmentsPage() {
-  const [bays, assignments, stagingOptions] = await Promise.all([
-    listBays(),
-    listActiveBayAssignmentsWithAppliances(),
-    listStagingRefurbishmentsWithAppliances(),
-  ])
+  // #region agent log
+  fetch('http://127.0.0.1:7657/ingest/16e57652-f765-46df-bd85-42a63c80c7c8', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Debug-Session-Id': 'fcb97f',
+    },
+    body: JSON.stringify({
+      sessionId: 'fcb97f',
+      runId: 'pre-fix',
+      hypothesisId: 'H1',
+      location: 'app/dashboard/refurbishments/page.tsx:entry',
+      message: 'RefurbishmentsPage load start',
+      data: {},
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {})
+  // #endregion
+
+  let bays
+  let assignments
+  let stagingOptions
+  try {
+    ;[bays, assignments, stagingOptions] = await Promise.all([
+      listBays(),
+      listActiveBayAssignmentsWithAppliances(),
+      listStagingRefurbishmentsWithAppliances(),
+    ])
+  } catch (loadError) {
+    // #region agent log
+    fetch('http://127.0.0.1:7657/ingest/16e57652-f765-46df-bd85-42a63c80c7c8', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Debug-Session-Id': 'fcb97f',
+      },
+      body: JSON.stringify({
+        sessionId: 'fcb97f',
+        runId: 'pre-fix',
+        hypothesisId: 'H1',
+        location: 'app/dashboard/refurbishments/page.tsx:loadError',
+        message: 'RefurbishmentsPage data load failed',
+        data: {
+          error:
+            loadError instanceof Error ? loadError.message : String(loadError),
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {})
+    // #endregion
+    throw loadError
+  }
+
+  // #region agent log
+  fetch('http://127.0.0.1:7657/ingest/16e57652-f765-46df-bd85-42a63c80c7c8', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Debug-Session-Id': 'fcb97f',
+    },
+    body: JSON.stringify({
+      sessionId: 'fcb97f',
+      runId: 'pre-fix',
+      hypothesisId: 'H1',
+      location: 'app/dashboard/refurbishments/page.tsx:loaded',
+      message: 'RefurbishmentsPage data loaded',
+      data: {
+        bayCount: bays.length,
+        assignmentCount: assignments.length,
+        stagingCount: stagingOptions.length,
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {})
+  // #endregion
 
   const dryerBays = bays.filter((bay) => bay.machine_type === 'Dryer')
   const washerBays = bays.filter((bay) => bay.machine_type === 'Washer')

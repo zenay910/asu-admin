@@ -21,6 +21,7 @@ import {
   adoptLegacyCleaningNote,
   isCanonicalCleaningStatus,
   parseSelectableField,
+  catalogIdsForLabels,
   serializeSelectableField,
   symptomPresetsFor,
   testMethodPresetsFor,
@@ -54,6 +55,12 @@ function fieldsFromRow(
     test_mode_used: row.test_mode_used,
     test_outcome: row.test_outcome,
     final_results: row.final_results,
+    symptom_option_ids: row.symptom_option_ids ?? null,
+    symptom_notes: row.symptom_notes ?? null,
+    repair_option_ids: row.repair_option_ids ?? null,
+    repair_notes: row.repair_notes ?? null,
+    test_method_option_ids: row.test_method_option_ids ?? null,
+    test_method_notes: row.test_method_notes ?? null,
   }
 }
 
@@ -70,8 +77,21 @@ function reportFieldsEqual(
     'test_mode_used',
     'test_outcome',
     'final_results',
+    'symptom_option_ids',
+    'symptom_notes',
+    'repair_option_ids',
+    'repair_notes',
+    'test_method_option_ids',
+    'test_method_notes',
   ]
-  return keys.every((key) => (a[key] ?? null) === (b[key] ?? null))
+  return keys.every((key) => {
+    const left = a[key] ?? null
+    const right = b[key] ?? null
+    if (Array.isArray(left) || Array.isArray(right)) {
+      return JSON.stringify(left ?? []) === JSON.stringify(right ?? [])
+    }
+    return left === right
+  })
 }
 
 type ReportBaseline = {
@@ -236,6 +256,32 @@ export function RefurbishmentReportForm({
     setCompleteReasons([])
     startTransition(async () => {
       const result = await saveRefurbishmentProgress(actionInput)
+      // #region agent log
+      fetch('http://127.0.0.1:7657/ingest/16e57652-f765-46df-bd85-42a63c80c7c8', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Debug-Session-Id': 'fcb97f',
+        },
+        body: JSON.stringify({
+          sessionId: 'fcb97f',
+          runId: 'pre-fix',
+          hypothesisId: 'H5',
+          location: 'app/dashboard/refurbishments/report-form.tsx:handleSave',
+          message: 'saveRefurbishmentProgress result',
+          data: {
+            success: result.success,
+            conflict:
+              !result.success && 'conflict' in result
+                ? result.conflict
+                : null,
+            error:
+              !result.success && 'error' in result ? result.error : null,
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {})
+      // #endregion
       setActionKind(null)
       if (!result.success) {
         if ('conflict' in result && result.conflict) {
@@ -258,6 +304,12 @@ export function RefurbishmentReportForm({
         test_mode_used: result.refurbishment.test_mode_used,
         test_outcome: result.refurbishment.test_outcome,
         final_results: result.refurbishment.final_results,
+        symptom_option_ids: result.refurbishment.symptom_option_ids,
+        symptom_notes: result.refurbishment.symptom_notes,
+        repair_option_ids: result.refurbishment.repair_option_ids,
+        repair_notes: result.refurbishment.repair_notes,
+        test_method_option_ids: result.refurbishment.test_method_option_ids,
+        test_method_notes: result.refurbishment.test_method_notes,
       })
       setBaseline({
         fields: nextFields,
@@ -371,6 +423,8 @@ export function RefurbishmentReportForm({
                       )
                       setDraft((d) => ({
                         ...d,
+                        symptom_option_ids: catalogIdsForLabels(next),
+                        symptom_notes: symptomParsed.customLines.join('\n') || null,
                         initial_symptoms: serializeSelectableField(
                           next,
                           symptomParsed.customLines,
@@ -390,6 +444,10 @@ export function RefurbishmentReportForm({
                   const lines = e.target.value.split('\n')
                   setDraft((d) => ({
                     ...d,
+                    symptom_option_ids:
+                      d.symptom_option_ids ??
+                      catalogIdsForLabels(symptomParsed.selectedPresets),
+                    symptom_notes: lines.join('\n').trim() ? lines.join('\n') : null,
                     initial_symptoms: serializeSelectableField(
                       symptomParsed.selectedPresets,
                       lines,
@@ -448,6 +506,8 @@ export function RefurbishmentReportForm({
                       )
                       setDraft((d) => ({
                         ...d,
+                        repair_option_ids: catalogIdsForLabels(next),
+                        repair_notes: repairParsed.customLines.join('\n') || null,
                         work_performed: serializeSelectableField(
                           next,
                           repairParsed.customLines,
@@ -467,6 +527,10 @@ export function RefurbishmentReportForm({
                   const lines = e.target.value.split('\n')
                   setDraft((d) => ({
                     ...d,
+                    repair_option_ids:
+                      d.repair_option_ids ??
+                      catalogIdsForLabels(repairParsed.selectedPresets),
+                    repair_notes: lines.join('\n').trim() ? lines.join('\n') : null,
                     work_performed: serializeSelectableField(
                       repairParsed.selectedPresets,
                       lines,
@@ -564,6 +628,8 @@ export function RefurbishmentReportForm({
                       )
                       setDraft((d) => ({
                         ...d,
+                        test_method_option_ids: catalogIdsForLabels(next),
+                        test_method_notes: testParsed.customLines.join('\n') || null,
                         test_mode_used: serializeSelectableField(
                           next,
                           testParsed.customLines,
@@ -583,6 +649,10 @@ export function RefurbishmentReportForm({
                   const lines = e.target.value.split('\n')
                   setDraft((d) => ({
                     ...d,
+                    test_method_option_ids:
+                      d.test_method_option_ids ??
+                      catalogIdsForLabels(testParsed.selectedPresets),
+                    test_method_notes: lines.join('\n').trim() ? lines.join('\n') : null,
                     test_mode_used: serializeSelectableField(
                       testParsed.selectedPresets,
                       lines,

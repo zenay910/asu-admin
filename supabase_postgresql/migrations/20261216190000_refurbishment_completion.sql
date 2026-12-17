@@ -47,7 +47,13 @@ create function public.complete_refurbishment(
   p_cleaning_status text,
   p_test_mode_used text,
   p_test_outcome text,
-  p_final_results text
+  p_final_results text,
+  p_symptom_option_ids text[] default null,
+  p_symptom_notes text default null,
+  p_repair_option_ids text[] default null,
+  p_repair_notes text default null,
+  p_test_method_option_ids text[] default null,
+  p_test_method_notes text default null
 )
 returns table (
   refurbishment_id uuid,
@@ -182,6 +188,12 @@ begin
     test_mode_used = p_test_mode_used,
     test_outcome = p_test_outcome,
     final_results = p_final_results,
+    symptom_option_ids = p_symptom_option_ids,
+    symptom_notes = p_symptom_notes,
+    repair_option_ids = p_repair_option_ids,
+    repair_notes = p_repair_notes,
+    test_method_option_ids = p_test_method_option_ids,
+    test_method_notes = p_test_method_notes,
     status = 'completed',
     bay_id = null
   where r.id = p_refurbishment_id;
@@ -243,43 +255,77 @@ end;
 $$;
 
 revoke all on function public.complete_refurbishment(
-  uuid,
-  uuid,
-  timestamp with time zone,
-  text,
-  text,
-  text,
-  text,
-  text,
-  text,
-  text,
-  text
+  uuid, uuid, timestamp with time zone,
+  text, text, text, text, text, text, text, text,
+  text[], text, text[], text, text[], text
 ) from public;
 
 revoke all on function public.complete_refurbishment(
-  uuid,
-  uuid,
-  timestamp with time zone,
-  text,
-  text,
-  text,
-  text,
-  text,
-  text,
-  text,
-  text
+  uuid, uuid, timestamp with time zone,
+  text, text, text, text, text, text, text, text,
+  text[], text, text[], text, text[], text
 ) from anon;
 
 grant execute on function public.complete_refurbishment(
-  uuid,
-  uuid,
-  timestamp with time zone,
-  text,
-  text,
-  text,
-  text,
-  text,
-  text,
-  text,
-  text
+  uuid, uuid, timestamp with time zone,
+  text, text, text, text, text, text, text, text,
+  text[], text, text[], text, text[], text
 ) to authenticated;
+
+-- Standardized option catalog. Identifiers are stable; labels are display-only.
+create table if not exists public.refurbishment_option_catalog (
+  option_id text primary key,
+  kind text not null,
+  machine_type text null,
+  label text not null,
+  sort_order integer not null,
+  constraint refurbishment_option_catalog_kind_check
+    check (kind in ('symptom', 'repair', 'test_method')),
+  constraint refurbishment_option_catalog_machine_type_check
+    check (machine_type is null or machine_type in ('Washer', 'Dryer'))
+);
+
+alter table public.refurbishments
+  add column if not exists symptom_option_ids text[] null,
+  add column if not exists symptom_notes text null,
+  add column if not exists repair_option_ids text[] null,
+  add column if not exists repair_notes text null,
+  add column if not exists test_method_option_ids text[] null,
+  add column if not exists test_method_notes text null;
+
+insert into public.refurbishment_option_catalog (option_id, kind, machine_type, label, sort_order)
+values
+  ('symptom.washer.not_draining', 'symptom', 'Washer', 'Not draining', 10),
+  ('symptom.washer.not_spinning', 'symptom', 'Washer', 'Not spinning', 20),
+  ('symptom.washer.leaking', 'symptom', 'Washer', 'Leaking', 30),
+  ('symptom.dryer.no_heat', 'symptom', 'Dryer', 'No heat', 10),
+  ('symptom.dryer.drum_not_turning', 'symptom', 'Dryer', 'Drum not turning', 20),
+  ('symptom.dryer.long_dry_time', 'symptom', 'Dryer', 'Long dry time', 30),
+  ('symptom.shared.no_power', 'symptom', null, 'No power', 40),
+  ('symptom.shared.noise', 'symptom', null, 'Noise', 50),
+  ('symptom.shared.no_fault_found', 'symptom', null, 'No fault found', 60),
+  ('repair.cleared_obstruction', 'repair', null, 'Cleared obstruction', 10),
+  ('repair.replaced_part', 'repair', null, 'Replaced part', 20),
+  ('repair.adjusted_component', 'repair', null, 'Adjusted component', 30),
+  ('repair.cleaned', 'repair', null, 'Cleaned', 40),
+  ('repair.no_repair_needed', 'repair', null, 'No repair needed', 50),
+  ('test.shared.diagnostic_mode', 'test_method', null, 'Diagnostic mode', 10),
+  ('test.shared.full_cycle', 'test_method', null, 'Full cycle', 20),
+  ('test.washer.drain_spin', 'test_method', 'Washer', 'Drain/spin', 30),
+  ('test.dryer.heat_cycle', 'test_method', 'Dryer', 'Heat cycle', 30)
+on conflict (option_id) do update
+set kind = excluded.kind,
+    machine_type = excluded.machine_type,
+    label = excluded.label,
+    sort_order = excluded.sort_order;
+
+alter table public.refurbishment_option_catalog enable row level security;
+
+drop policy if exists refurbishment_option_catalog_read on public.refurbishment_option_catalog;
+create policy refurbishment_option_catalog_read
+  on public.refurbishment_option_catalog
+  for select
+  to authenticated
+  using (true);
+
+grant select on public.refurbishment_option_catalog to authenticated;

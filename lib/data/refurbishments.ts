@@ -18,6 +18,12 @@ export type RefurbishmentReportFieldsInput = {
   test_mode_used: string | null
   test_outcome: RefurbishmentTestOutcome | null
   final_results: string | null
+  symptom_option_ids?: string[] | null
+  symptom_notes?: string | null
+  repair_option_ids?: string[] | null
+  repair_notes?: string | null
+  test_method_option_ids?: string[] | null
+  test_method_notes?: string | null
 }
 
 const ACTIVE_REPORT_STATUSES: RefurbishmentStatus[] = [
@@ -87,7 +93,20 @@ function mapRefurbishment(row: Record<string, unknown>): Refurbishment {
         ? (String(row.test_outcome) as Refurbishment['test_outcome'])
         : null,
     final_results: row.final_results != null ? String(row.final_results) : null,
+    symptom_option_ids: mapTextArray(row.symptom_option_ids),
+    symptom_notes: row.symptom_notes != null ? String(row.symptom_notes) : null,
+    repair_option_ids: mapTextArray(row.repair_option_ids),
+    repair_notes: row.repair_notes != null ? String(row.repair_notes) : null,
+    test_method_option_ids: mapTextArray(row.test_method_option_ids),
+    test_method_notes:
+      row.test_method_notes != null ? String(row.test_method_notes) : null,
   }
+}
+
+function mapTextArray(value: unknown): string[] | null {
+  if (value == null) return null
+  if (!Array.isArray(value)) return null
+  return value.map((item) => String(item))
 }
 
 function throwOnError(error: { message: string } | null, context: string): void {
@@ -266,11 +285,10 @@ export async function listRefurbishmentParts(
     .filter((row): row is RefurbishmentPartLine => row != null)
 }
 
-export async function createRefurbishment(
+function legacyRefurbishmentInsertPayload(
   input: CreateRefurbishmentInput,
-): Promise<Refurbishment> {
-  const supabase = await createClient()
-  const payload = {
+): Record<string, unknown> {
+  return {
     appliance_id: input.appliance_id,
     bay_id: input.bay_id ?? null,
     status: input.status ?? 'staging',
@@ -279,18 +297,50 @@ export async function createRefurbishment(
     initial_symptoms: input.initial_symptoms ?? null,
     error_codes: input.error_codes ?? null,
     work_needed: input.work_needed ?? null,
-    work_performed: input.work_performed ?? null,
     cleaning_status: input.cleaning_status ?? null,
     test_mode_used: input.test_mode_used ?? null,
-    test_outcome: input.test_outcome ?? null,
     final_results: input.final_results ?? null,
   }
+}
 
-  const { data, error } = await supabase
+function isR2RefurbishmentColumnError(
+  error: { code?: string; message?: string } | null,
+): boolean {
+  if (error?.code !== 'PGRST204') return false
+  const message = error.message ?? ''
+  return message.includes('work_performed') || message.includes('test_outcome')
+}
+
+export async function createRefurbishment(
+  input: CreateRefurbishmentInput,
+): Promise<Refurbishment> {
+  const supabase = await createClient()
+  const legacyPayload = legacyRefurbishmentInsertPayload(input)
+  const wantsR2Columns =
+    input.work_performed != null || input.test_outcome != null
+  const payload: Record<string, unknown> = wantsR2Columns
+    ? {
+        ...legacyPayload,
+        work_performed: input.work_performed ?? null,
+        test_outcome: input.test_outcome ?? null,
+      }
+    : legacyPayload
+
+  let { data, error } = await supabase
     .from('refurbishments')
     .insert(payload)
     .select('*')
     .single()
+
+  if (error && isR2RefurbishmentColumnError(error)) {
+    const retry = await supabase
+      .from('refurbishments')
+      .insert(legacyPayload)
+      .select('*')
+      .single()
+    data = retry.data
+    error = retry.error
+  }
 
   throwOnError(error, 'Failed to create refurbishment')
   return mapRefurbishment(data as Record<string, unknown>)
@@ -376,6 +426,12 @@ export async function saveRefurbishmentReportProgress(
       test_mode_used: fields.test_mode_used,
       test_outcome: fields.test_outcome,
       final_results: fields.final_results,
+      symptom_option_ids: fields.symptom_option_ids ?? null,
+      symptom_notes: fields.symptom_notes ?? null,
+      repair_option_ids: fields.repair_option_ids ?? null,
+      repair_notes: fields.repair_notes ?? null,
+      test_method_option_ids: fields.test_method_option_ids ?? null,
+      test_method_notes: fields.test_method_notes ?? null,
     })
     .eq('id', refurbishmentId)
     .eq('bay_id', expectedBayId)
@@ -390,6 +446,27 @@ export async function saveRefurbishmentReportProgress(
   const { data, error } = await query.select('*').maybeSingle()
 
   if (error) {
+    // #region agent log
+    fetch('http://127.0.0.1:7657/ingest/16e57652-f765-46df-bd85-42a63c80c7c8', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Debug-Session-Id': 'fcb97f',
+      },
+      body: JSON.stringify({
+        sessionId: 'fcb97f',
+        runId: 'pre-fix',
+        hypothesisId: 'H3',
+        location: 'lib/data/refurbishments.ts:saveReportProgress',
+        message: 'saveRefurbishmentReportProgress Supabase error',
+        data: {
+          code: (error as { code?: string }).code ?? null,
+          message: error.message,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {})
+    // #endregion
     return { success: false, conflict: false, error: error.message }
   }
   if (!data) {

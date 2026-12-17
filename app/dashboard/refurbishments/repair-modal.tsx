@@ -39,6 +39,12 @@ function reportFieldsFromRefurbishment(
     test_mode_used: refurbishment.test_mode_used,
     test_outcome: refurbishment.test_outcome,
     final_results: refurbishment.final_results,
+    symptom_option_ids: refurbishment.symptom_option_ids,
+    symptom_notes: refurbishment.symptom_notes,
+    repair_option_ids: refurbishment.repair_option_ids,
+    repair_notes: refurbishment.repair_notes,
+    test_method_option_ids: refurbishment.test_method_option_ids,
+    test_method_notes: refurbishment.test_method_notes,
   }
 }
 

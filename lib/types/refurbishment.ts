@@ -39,6 +39,12 @@ export type Refurbishment = {
   test_mode_used: string | null
   test_outcome: RefurbishmentTestOutcome | null
   final_results: string | null
+  symptom_option_ids: string[] | null
+  symptom_notes: string | null
+  repair_option_ids: string[] | null
+  repair_notes: string | null
+  test_method_option_ids: string[] | null
+  test_method_notes: string | null
 }
 
 /** Row shape for public.refurbishment_parts */
