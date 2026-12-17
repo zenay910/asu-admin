@@ -12,6 +12,9 @@ import {
   type InventoryFormState,
 } from '../new/types'
 
+const UNFINISHED_REPAIR_PUBLISH_ERROR =
+  'This appliance is still in repair and cannot be published.'
+
 const trackedFields = [
   'title',
   'brand',
@@ -170,10 +173,7 @@ async function applyListingActionToForm(
 
     const refurbishment = await getRefurbishmentByAppliance(applianceId)
     if (refurbishment && refurbishment.status !== 'completed') {
-      return {
-        ok: false,
-        error: 'This appliance is still in repair and cannot be published.',
-      }
+      return { ok: false, error: UNFINISHED_REPAIR_PUBLISH_ERROR }
     }
 
     formData.set('status', 'Published')
@@ -208,6 +208,29 @@ async function applyListingActionToForm(
   return { ok: true }
 }
 
+async function rejectUnfinishedRefurbishmentPublish(
+  applianceId: string,
+  formData: FormData,
+  listingAction: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const refurbishment = await getRefurbishmentByAppliance(applianceId)
+  if (!refurbishment || refurbishment.status === 'completed') {
+    return { ok: true }
+  }
+
+  if (listingAction === 'publish') {
+    return { ok: false, error: UNFINISHED_REPAIR_PUBLISH_ERROR }
+  }
+
+  const statusRaw = formData.get('status')
+  const status = typeof statusRaw === 'string' ? statusRaw.trim() : ''
+  if (status === 'Published') {
+    return { ok: false, error: UNFINISHED_REPAIR_PUBLISH_ERROR }
+  }
+
+  return { ok: true }
+}
+
 export async function updateInventoryItem(
   _prevState: InventoryFormState,
   formData: FormData,
@@ -217,6 +240,15 @@ export async function updateInventoryItem(
   const listingActionRaw = formData.get('listing_action')
   const listingAction =
     typeof listingActionRaw === 'string' ? listingActionRaw.trim() : ''
+
+  const unfinishedGate = await rejectUnfinishedRefurbishmentPublish(
+    applianceId,
+    formData,
+    listingAction,
+  )
+  if (!unfinishedGate.ok) {
+    return rejectUpdate(values, unfinishedGate.error)
+  }
 
   if (listingAction) {
     const gate = await applyListingActionToForm(formData, applianceId)

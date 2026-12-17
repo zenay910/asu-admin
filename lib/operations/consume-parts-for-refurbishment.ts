@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createAppliance } from '@/lib/data/appliances'
+import { listBays } from '@/lib/data/bays'
 import {
   createPart,
   getPartById,
@@ -12,6 +13,13 @@ import {
   getRefurbishmentById,
 } from '@/lib/data/refurbishments'
 import { createClient } from '@/lib/supabase/server'
+import type { RefurbishmentStatus } from '@/lib/types/refurbishment'
+
+const ACTIVE_BAY_CONSUME_STATUSES: RefurbishmentStatus[] = [
+  'diagnostic',
+  'repair',
+  'testing',
+]
 
 export type ConsumePartsForRefurbishmentResult =
   | {
@@ -27,6 +35,7 @@ function consumeError(message: string): ConsumePartsForRefurbishmentResult {
 
 export async function consumePartsForRefurbishment(
   refurbishmentId: string,
+  expectedBayId: string,
   partId: string,
   quantity: number,
   options?: { reason?: string },
@@ -48,6 +57,25 @@ export async function consumePartsForRefurbishment(
   const refurbishment = await getRefurbishmentById(refurbishmentId)
   if (!refurbishment) {
     return consumeError('Refurbishment not found.')
+  }
+
+  if (
+    refurbishment.status === 'staging' ||
+    refurbishment.status === 'completed'
+  ) {
+    return consumeError(
+      'Parts cannot be consumed for a unit that is staging or already completed.',
+    )
+  }
+
+  if (
+    !ACTIVE_BAY_CONSUME_STATUSES.includes(refurbishment.status) ||
+    refurbishment.bay_id == null ||
+    refurbishment.bay_id !== expectedBayId
+  ) {
+    return consumeError(
+      'This unit is not actively assigned to the expected bay.',
+    )
   }
 
   const part = await getPartById(partId)
@@ -133,13 +161,23 @@ export async function runConsumePartsForRefurbishmentSmokeTest(): Promise<{
     status: 'Draft',
   })
 
+  const bays = await listBays()
+  const dryerBay = bays.find(
+    (bay) => bay.machine_type === 'Dryer' && bay.position === 1,
+  )
+  if (!dryerBay) {
+    throw new Error('Failed to fetch dryer bay for consume smoke test')
+  }
+
   const refurbishment = await createRefurbishment({
     appliance_id: appliance.id,
+    bay_id: dryerBay.id,
     status: 'repair',
   })
 
   const consumed = await consumePartsForRefurbishment(
     refurbishment.id,
+    dryerBay.id,
     part.id,
     4,
     { reason: 'C1c smoke valid' },
@@ -193,6 +231,7 @@ export async function runConsumePartsForRefurbishmentSmokeTest(): Promise<{
   const stockBeforeReject = (await getPartById(part.id))?.quantity_on_hand
   const oversell = await consumePartsForRefurbishment(
     refurbishment.id,
+    dryerBay.id,
     part.id,
     100,
   )

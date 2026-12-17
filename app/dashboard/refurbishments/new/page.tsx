@@ -13,7 +13,7 @@ export default function NewRefurbishmentPage() {
         description="Add a unit entering the active bay workflow. Specs are AI-assisted; retail price and publish status are set later."
         actions={
           <Button asChild variant="outline" type="button">
-            <Link href="/dashboard">Back to dashboard</Link>
+            <Link href="/dashboard/refurbishments">Back to bays</Link>
           </Button>
         }
       />

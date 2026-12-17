@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createAppliance, getApplianceById } from '@/lib/data/appliances'
+import { getRefurbishmentByAppliance } from '@/lib/data/refurbishments'
 import { applianceToProductMirrorPayload } from '@/lib/inventory/appliance-product-mirror'
 import { canTransition, getAllowedTransitions } from '@/lib/inventory/lifecycle'
 import { createClient } from '@/lib/supabase/server'
@@ -84,6 +85,22 @@ export async function transitionApplianceState(
 
   if (!canTransition(fromState, toState)) {
     return transitionError(friendlyTransitionError(fromState, toState))
+  }
+
+  const linkedRefurbishment = await getRefurbishmentByAppliance(applianceId)
+  const unfinishedRefurbishment =
+    linkedRefurbishment != null && linkedRefurbishment.status !== 'completed'
+  if (unfinishedRefurbishment) {
+    if (toState === 'Listed') {
+      return transitionError(
+        'This appliance is still in repair and cannot be moved to Listed yet.',
+      )
+    }
+    if (options?.status === 'Published') {
+      return transitionError(
+        'This appliance is still in repair and cannot be published.',
+      )
+    }
   }
 
   let nextStatus: ApplianceStatus | null

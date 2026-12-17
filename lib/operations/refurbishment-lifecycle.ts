@@ -34,17 +34,3 @@ export function canAdvance(
 ): boolean {
   return nextStatus(from) === to
 }
-
-/** Modal stepper stages (staging maps to diagnostic). */
-export const REPAIR_WORKFLOW_STATUSES = [
-  'diagnostic',
-  'repair',
-  'testing',
-] as const satisfies readonly RefurbishmentStatus[]
-
-export function repairWorkflowStepIndex(status: RefurbishmentStatus): number {
-  if (status === 'staging') return 0
-  if (status === 'completed') return REPAIR_WORKFLOW_STATUSES.length - 1
-  const index = REPAIR_WORKFLOW_STATUSES.indexOf(status)
-  return index >= 0 ? index : REPAIR_WORKFLOW_STATUSES.length - 1
-}

@@ -24,6 +24,8 @@ type ApplianceLifecycleControlsProps = {
   status: ApplianceStatus | null
   /** When true, wrap transitions in a collapsed disclosure (showroom Draft/Published listings). */
   collapseWhenShowroomListing?: boolean
+  /** Linked refurbishment exists and is not completed. */
+  unfinishedRefurbishment?: boolean
 }
 
 export function ApplianceLifecycleControls({
@@ -31,6 +33,7 @@ export function ApplianceLifecycleControls({
   lifecycleState,
   status,
   collapseWhenShowroomListing = false,
+  unfinishedRefurbishment = false,
 }: ApplianceLifecycleControlsProps) {
   const router = useRouter()
   const [reason, setReason] = useState('')
@@ -42,7 +45,13 @@ export function ApplianceLifecycleControls({
     [lifecycleState],
   )
 
-  const canPublishWhenListing = allowedTransitions.includes('Listed')
+  const visibleTransitions = useMemo(() => {
+    if (!unfinishedRefurbishment) return allowedTransitions
+    return allowedTransitions.filter((state) => state !== 'Listed')
+  }, [allowedTransitions, unfinishedRefurbishment])
+
+  const canPublishWhenListing =
+    allowedTransitions.includes('Listed') && !unfinishedRefurbishment
 
   async function handleTransition(toState: LifecycleState) {
     setPendingTarget(toState)
@@ -100,7 +109,7 @@ export function ApplianceLifecycleControls({
         ) : null}
 
         <div className="flex flex-wrap gap-2">
-          {allowedTransitions.map((toState) => (
+          {visibleTransitions.map((toState) => (
             <Button
               key={toState}
               type="button"
@@ -116,7 +125,7 @@ export function ApplianceLifecycleControls({
     )
   }
 
-  if (allowedTransitions.length === 0) {
+  if (visibleTransitions.length === 0) {
     const terminalCard = (
       <Card>
         <CardHeader>

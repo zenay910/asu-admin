@@ -1,6 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { completeRefurbishment } from '@/app/dashboard/refurbishments/actions'
 import { createAppliance } from '@/lib/data/appliances'
 import {
   createRefurbishment,
@@ -260,6 +261,19 @@ export async function runCompleteRefurbishmentSmokeTest(): Promise<{
     status: 'Draft',
   })
 
+  const { error: productInsertError } = await supabase.from('products').insert({
+    id: appliance.id,
+    title: appliance.title,
+    brand: appliance.brand,
+    price: appliance.price,
+    model_number: appliance.model_number,
+    type: appliance.type,
+    status: 'Draft',
+  })
+  if (productInsertError) {
+    throw new Error(`Failed to create product mirror: ${productInsertError.message}`)
+  }
+
   const { data: bayRow, error: bayError } = await supabase
     .from('bays')
     .select('id')
@@ -276,17 +290,41 @@ export async function runCompleteRefurbishmentSmokeTest(): Promise<{
     status: 'testing',
   })
 
-  const completed = await advanceRefurbishment(refurbishment.id, {
-    test_mode_used: 'Spin',
-    final_results: 'Pass',
-    reason: 'C1c complete smoke',
+  const refreshed = await getRefurbishmentById(refurbishment.id)
+  if (!refreshed) {
+    throw new Error('Failed to reload refurbishment for completion smoke test')
+  }
+
+  const completed = await completeRefurbishment({
+    refurbishmentId: refreshed.id,
+    expectedBayId: String(bayRow.id),
+    expectedUpdatedAt: refreshed.updated_at,
+    fields: {
+      initial_symptoms: null,
+      error_codes: null,
+      work_needed: null,
+      work_performed: null,
+      cleaning_status: 'cleaned',
+      test_mode_used: 'Full cycle',
+      test_outcome: 'passed',
+      final_results: 'Pass',
+    },
   })
+
   if (!completed.success) {
+    if ('validationReasons' in completed) {
+      throw new Error(
+        `Expected completion to succeed: ${completed.validationReasons.join(' ')}`,
+      )
+    }
     throw new Error(`Expected completion to succeed: ${completed.error}`)
   }
+
+  const afterComplete = await getRefurbishmentById(refurbishment.id)
   if (
-    completed.refurbishment.status !== 'completed' ||
-    completed.refurbishment.bay_id !== null
+    !afterComplete ||
+    afterComplete.status !== 'completed' ||
+    afterComplete.bay_id !== null
   ) {
     throw new Error('Completion did not set completed status or clear bay')
   }

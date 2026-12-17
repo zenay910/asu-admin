@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft } from 'lucide-react'
 import { getApplianceDetailById } from '@/lib/data/appliances'
+import { getRefurbishmentByAppliance } from '@/lib/data/refurbishments'
 import type { Appliance, ApplianceImage } from '@/lib/types/inventory'
 import EditInventoryForm from '../edit-form'
 
@@ -32,6 +33,9 @@ export default async function EditInventoryPage({
   }
 
   const { appliance, images } = detail
+  const linkedRefurbishment = await getRefurbishmentByAppliance(appliance.id)
+  const unfinishedRefurbishment =
+    linkedRefurbishment != null && linkedRefurbishment.status !== 'completed'
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -42,6 +46,7 @@ export default async function EditInventoryPage({
       <EditInventoryForm
         applianceId={appliance.id}
         lifecycleState={appliance.lifecycle_state}
+        unfinishedRefurbishment={unfinishedRefurbishment}
         initialAppliance={{
           title: appliance.title,
           brand: appliance.brand,

@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/card'
 import { listCompatibleParts } from '@/lib/data/part-compatibility'
 import { getApplianceDetailById } from '@/lib/data/appliances'
+import { getRefurbishmentByAppliance } from '@/lib/data/refurbishments'
 import { formatDateTime, formatMoney } from '@/lib/format'
 import type {
   Appliance,
@@ -133,6 +134,9 @@ export default async function ApplianceDetailPage({ params }: PageProps) {
   }
 
   const { appliance, images, stateHistory, setMembers } = detail
+  const linkedRefurbishment = await getRefurbishmentByAppliance(appliance.id)
+  const unfinishedRefurbishment =
+    linkedRefurbishment != null && linkedRefurbishment.status !== 'completed'
   const compatibleParts = await listCompatibleParts(appliance.id)
   const isSet = appliance.unit_type === 'Set'
   const showroomListing = isShowroomListing(
@@ -184,6 +188,7 @@ export default async function ApplianceDetailPage({ params }: PageProps) {
         lifecycleState={appliance.lifecycle_state}
         status={appliance.status}
         collapseWhenShowroomListing={showroomListing}
+        unfinishedRefurbishment={unfinishedRefurbishment}
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

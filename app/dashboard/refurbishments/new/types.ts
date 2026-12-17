@@ -15,6 +15,12 @@ export type RefurbishmentIntakeFormValues = {
   color: string
 }
 
+export type RefurbishmentIntakeSavedSummary = {
+  brand: string
+  type: string
+  model_number: string
+}
+
 export type RefurbishmentIntakeFieldErrors = Partial<
   Record<keyof RefurbishmentIntakeFormValues, string>
 >
@@ -24,6 +30,7 @@ export type RefurbishmentIntakeFormState = {
   success: string | null
   createdApplianceId: string | null
   createdRefurbishmentId: string | null
+  savedSummary: RefurbishmentIntakeSavedSummary | null
   values: RefurbishmentIntakeFormValues
   fieldErrors: RefurbishmentIntakeFieldErrors
 }
@@ -52,6 +59,11 @@ export const initialRefurbishmentIntakeFormState: RefurbishmentIntakeFormState =
     success: null,
     createdApplianceId: null,
     createdRefurbishmentId: null,
+    savedSummary: null,
     values: initialRefurbishmentIntakeFormValues,
     fieldErrors: {},
   }
+
+export const REFURBISHMENT_INTAKE_MACHINE_TYPES = ['Washer', 'Dryer'] as const
+export type RefurbishmentIntakeMachineType =
+  (typeof REFURBISHMENT_INTAKE_MACHINE_TYPES)[number]

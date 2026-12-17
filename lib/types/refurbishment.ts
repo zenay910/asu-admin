@@ -9,6 +9,9 @@ export type RefurbishmentStatus =
 /** Matches `bays_machine_type_check` on public.bays */
 export type MachineType = 'Dryer' | 'Washer'
 
+/** Matches `refurbishments_test_outcome_check` when non-null */
+export type RefurbishmentTestOutcome = 'passed' | 'failed' | 'not_tested'
+
 /** Row shape for public.bays */
 export type Bay = {
   id: string
@@ -31,8 +34,10 @@ export type Refurbishment = {
   initial_symptoms: string | null
   error_codes: string | null
   work_needed: string | null
+  work_performed: string | null
   cleaning_status: string | null
   test_mode_used: string | null
+  test_outcome: RefurbishmentTestOutcome | null
   final_results: string | null
 }
 

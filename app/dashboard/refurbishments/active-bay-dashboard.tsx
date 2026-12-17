@@ -1,9 +1,9 @@
 'use client'
 
+import Link from 'next/link'
 import { useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -17,9 +17,17 @@ import type {
   RefurbishmentApplianceSummary,
   RefurbishmentPartLine,
 } from '@/lib/data/refurbishments'
+import { bayCardLabel } from '@/lib/operations/refurbishment-report'
 import type { Bay, MachineType } from '@/lib/types/refurbishment'
 import { cn } from '@/lib/utils'
 import RepairModal from './repair-modal'
+
+type CompletionReceipt = {
+  applianceId: string
+  title: string
+  brand: string
+  modelNumber: string | null
+}
 
 export type BayAssignmentMap = Record<string, RefurbishmentApplianceSummary>
 
@@ -93,10 +101,12 @@ function BayCarousel({
                   </p>
                 </div>
                 {assignment ? (
-                  <StatusBadge
-                    kind="refurbishment-status"
-                    value={assignment.refurbishment.status}
-                  />
+                  <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                    {bayCardLabel(
+                      assignment.refurbishment.status,
+                      assignment.refurbishment.test_outcome,
+                    )}
+                  </span>
                 ) : null}
               </div>
 
@@ -142,6 +152,8 @@ export default function ActiveBayDashboard({
   const router = useRouter()
   const [assignDialog, setAssignDialog] = useState<AssignDialogState>(null)
   const [repairModal, setRepairModal] = useState<RepairModalState>(null)
+  const [completionReceipt, setCompletionReceipt] =
+    useState<CompletionReceipt | null>(null)
   const [isPending, startTransition] = useTransition()
 
   const eligibleStaging = useMemo(() => {
@@ -174,12 +186,63 @@ export default function ActiveBayDashboard({
   const machineTypeLabel = (type: MachineType) =>
     type === 'Dryer' ? 'dryer' : 'washer'
 
-  const activeRepairAssignment = repairModal
-    ? assignmentByBayId[repairModal.bay.id] ?? repairModal.assignment
+  const openReportAssignment = useMemo(() => {
+    if (!repairModal) return null
+    const live = assignmentByBayId[repairModal.bay.id] ?? null
+    const pinned = repairModal.assignment
+    if (live && live.refurbishment.id === pinned.refurbishment.id) {
+      return live
+    }
+    return pinned
+  }, [assignmentByBayId, repairModal])
+
+  const liveBayRefurbishmentId = repairModal
+    ? (assignmentByBayId[repairModal.bay.id]?.refurbishment.id ?? null)
     : null
+
+  const openReportParts = repairModal
+    ? (partsByRefurbishmentId[repairModal.assignment.refurbishment.id] ?? [])
+    : []
 
   return (
     <>
+      {completionReceipt ? (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-6 py-8 text-center shadow-sm dark:border-emerald-900 dark:bg-emerald-950/30">
+          <h2 className="text-xl font-semibold text-foreground">
+            Refurbishment complete
+          </h2>
+          <p className="mt-2 text-muted-foreground">
+            {completionReceipt.title || 'Unit'}{' '}
+            <span className="text-foreground">
+              · {completionReceipt.brand}
+              {completionReceipt.modelNumber
+                ? ` · ${completionReceipt.modelNumber}`
+                : ''}
+            </span>
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Bay freed. Add price and listing photos in inventory when ready.
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Button asChild className="min-h-11">
+              <Link
+                href={`/dashboard/inventory/edit/${completionReceipt.applianceId}`}
+              >
+                Edit listing
+              </Link>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11"
+              onClick={() => setCompletionReceipt(null)}
+            >
+              Back to bays
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="space-y-8">
         <BayCarousel
           label="Dryer bays"
@@ -198,23 +261,18 @@ export default function ActiveBayDashboard({
       </div>
 
       <RepairModal
-        key={
-          activeRepairAssignment
-            ? `${activeRepairAssignment.refurbishment.id}-${activeRepairAssignment.refurbishment.status}-${activeRepairAssignment.refurbishment.updated_at ?? ''}`
-            : 'closed'
-        }
         open={repairModal != null}
         onOpenChange={(open) => {
           if (!open) setRepairModal(null)
         }}
         bay={repairModal?.bay ?? null}
-        assignment={activeRepairAssignment}
-        parts={
-          activeRepairAssignment
-            ? (partsByRefurbishmentId[activeRepairAssignment.refurbishment.id] ??
-              [])
-            : []
-        }
+        assignment={openReportAssignment}
+        liveBayRefurbishmentId={liveBayRefurbishmentId}
+        parts={openReportParts}
+        onCompleteSuccess={(payload) => {
+          setCompletionReceipt(payload)
+          setRepairModal(null)
+        }}
       />
 
       <Dialog

@@ -6,7 +6,25 @@ import type {
   Refurbishment,
   RefurbishmentPart,
   RefurbishmentStatus,
+  RefurbishmentTestOutcome,
 } from '@/lib/types/refurbishment'
+
+export type RefurbishmentReportFieldsInput = {
+  initial_symptoms: string | null
+  error_codes: string | null
+  work_needed: string | null
+  work_performed: string | null
+  cleaning_status: string | null
+  test_mode_used: string | null
+  test_outcome: RefurbishmentTestOutcome | null
+  final_results: string | null
+}
+
+const ACTIVE_REPORT_STATUSES: RefurbishmentStatus[] = [
+  'diagnostic',
+  'repair',
+  'testing',
+]
 
 export type CreateRefurbishmentInput = {
   appliance_id: string
@@ -17,8 +35,10 @@ export type CreateRefurbishmentInput = {
   initial_symptoms?: string | null
   error_codes?: string | null
   work_needed?: string | null
+  work_performed?: string | null
   cleaning_status?: string | null
   test_mode_used?: string | null
+  test_outcome?: Refurbishment['test_outcome']
   final_results?: string | null
 }
 
@@ -56,10 +76,16 @@ function mapRefurbishment(row: Record<string, unknown>): Refurbishment {
       row.initial_symptoms != null ? String(row.initial_symptoms) : null,
     error_codes: row.error_codes != null ? String(row.error_codes) : null,
     work_needed: row.work_needed != null ? String(row.work_needed) : null,
+    work_performed:
+      row.work_performed != null ? String(row.work_performed) : null,
     cleaning_status:
       row.cleaning_status != null ? String(row.cleaning_status) : null,
     test_mode_used:
       row.test_mode_used != null ? String(row.test_mode_used) : null,
+    test_outcome:
+      row.test_outcome != null
+        ? (String(row.test_outcome) as Refurbishment['test_outcome'])
+        : null,
     final_results: row.final_results != null ? String(row.final_results) : null,
   }
 }
@@ -253,8 +279,10 @@ export async function createRefurbishment(
     initial_symptoms: input.initial_symptoms ?? null,
     error_codes: input.error_codes ?? null,
     work_needed: input.work_needed ?? null,
+    work_performed: input.work_performed ?? null,
     cleaning_status: input.cleaning_status ?? null,
     test_mode_used: input.test_mode_used ?? null,
+    test_outcome: input.test_outcome ?? null,
     final_results: input.final_results ?? null,
   }
 
@@ -323,6 +351,55 @@ export async function listActiveBayAssignments(): Promise<Refurbishment[]> {
 
   throwOnError(error, 'Failed to list active bay assignments')
   return (data ?? []).map((row) => mapRefurbishment(row as Record<string, unknown>))
+}
+
+export async function saveRefurbishmentReportProgress(
+  refurbishmentId: string,
+  expectedBayId: string,
+  expectedUpdatedAt: string | null,
+  fields: RefurbishmentReportFieldsInput,
+): Promise<
+  | { success: true; refurbishment: Refurbishment }
+  | { success: false; conflict: true }
+  | { success: false; conflict: false; error: string }
+> {
+  const supabase = await createClient()
+
+  let query = supabase
+    .from('refurbishments')
+    .update({
+      initial_symptoms: fields.initial_symptoms,
+      error_codes: fields.error_codes,
+      work_needed: fields.work_needed,
+      work_performed: fields.work_performed,
+      cleaning_status: fields.cleaning_status,
+      test_mode_used: fields.test_mode_used,
+      test_outcome: fields.test_outcome,
+      final_results: fields.final_results,
+    })
+    .eq('id', refurbishmentId)
+    .eq('bay_id', expectedBayId)
+    .in('status', ACTIVE_REPORT_STATUSES)
+
+  if (expectedUpdatedAt === null) {
+    query = query.is('updated_at', null)
+  } else {
+    query = query.eq('updated_at', expectedUpdatedAt)
+  }
+
+  const { data, error } = await query.select('*').maybeSingle()
+
+  if (error) {
+    return { success: false, conflict: false, error: error.message }
+  }
+  if (!data) {
+    return { success: false, conflict: true }
+  }
+
+  return {
+    success: true,
+    refurbishment: mapRefurbishment(data as Record<string, unknown>),
+  }
 }
 
 export async function updateRefurbishmentFields(

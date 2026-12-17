@@ -131,10 +131,12 @@ const saveLabels = {
 export default function EditInventoryForm({
   applianceId,
   lifecycleState,
+  unfinishedRefurbishment = false,
   initialAppliance,
 }: {
   applianceId: string
   lifecycleState: LifecycleState
+  unfinishedRefurbishment?: boolean
   initialAppliance?: InitialAppliance
 }) {
   const router = useRouter()
@@ -181,7 +183,7 @@ export default function EditInventoryForm({
     router.refresh()
   }, [state, router])
 
-  const canPublish = lifecycleState === 'Listed'
+  const canPublish = lifecycleState === 'Listed' && !unfinishedRefurbishment
   const listingStatus = (initialAppliance?.status as ApplianceStatus | null) ?? 'Draft'
   const showroomListing = isShowroomListing(lifecycleState, listingStatus)
 
@@ -196,10 +198,24 @@ export default function EditInventoryForm({
             <DeleteApplianceDialog menu disabled={pending} applianceId={applianceId}>
               {showroomListing && (
                 <>
-                  <DropdownMenuItem disabled={pending} className="min-h-10 cursor-pointer"
-                    onSelect={() => setIntent(listingStatus === 'Draft' ? 'publish' : 'unpublish')}>
-                    {listingStatus === 'Draft' ? <><Eye /> Publish listing</> : <><EyeOff /> Unpublish</>}
-                  </DropdownMenuItem>
+                  {listingStatus === 'Draft' && !unfinishedRefurbishment ? (
+                    <DropdownMenuItem
+                      disabled={pending}
+                      className="min-h-10 cursor-pointer"
+                      onSelect={() => setIntent('publish')}
+                    >
+                      <Eye /> Publish listing
+                    </DropdownMenuItem>
+                  ) : null}
+                  {listingStatus === 'Published' ? (
+                    <DropdownMenuItem
+                      disabled={pending}
+                      className="min-h-10 cursor-pointer"
+                      onSelect={() => setIntent('unpublish')}
+                    >
+                      <EyeOff /> Unpublish
+                    </DropdownMenuItem>
+                  ) : null}
                   <DropdownMenuItem disabled={pending} className="min-h-10 cursor-pointer"
                     onSelect={() => setIntent('archive')}>
                     <Archive /> Archive
