@@ -552,10 +552,7 @@ export async function updateApplianceDualWrite(
 
   const cleanupWarning = await commitRemovals(supabase, applianceId, removed)
 
-  const finalAppliance = await getApplianceById(applianceId)
-  if (!finalAppliance) {
-    throw new Error('Appliance not found after update.')
-  }
+  const finalAppliance = appliance
 
   const beforeVisible = isGoogleMerchantStorefrontVisible(existing)
   const afterVisible = isGoogleMerchantStorefrontVisible(finalAppliance)
