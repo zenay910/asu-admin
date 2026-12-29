@@ -2,7 +2,11 @@
   "name": "asu-admin",
   "version": "0.1.0",
   "private": true,
+  "imports": {
+    "@/lib/*": "./lib/*"
+  },
   "scripts": {
+    "test:google": "node --experimental-strip-types --experimental-test-module-mocks --test 'lib/**/*.test.mjs' 'lib/**/*.google.test.mjs'",
     "dev": "next dev -p 3001",
     "build": "next build",
     "start": "next start -p 3001",

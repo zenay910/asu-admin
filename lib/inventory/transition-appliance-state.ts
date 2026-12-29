@@ -3,6 +3,11 @@
 import { revalidatePath } from 'next/cache'
 import { createAppliance, getApplianceById } from '@/lib/data/appliances'
 import { getRefurbishmentByAppliance } from '@/lib/data/refurbishments'
+import {
+  planGoogleMerchantSyncFromStorefrontVisibility,
+  runGoogleMerchantVisibilitySyncPlan,
+} from '@/lib/google-merchant'
+import { isGoogleMerchantSyncSuppressed } from '@/lib/integrations/google-merchant-sync-suppression'
 import { applianceToProductMirrorPayload } from '@/lib/inventory/appliance-product-mirror'
 import { canTransition, getAllowedTransitions } from '@/lib/inventory/lifecycle'
 import { createClient } from '@/lib/supabase/server'
@@ -190,6 +195,14 @@ export async function transitionApplianceState(
   revalidatePath('/dashboard/inventory')
   revalidatePath('/dashboard/inventory/view')
   revalidatePath(`/dashboard/inventory/${applianceId}`)
+
+  if (!isGoogleMerchantSyncSuppressed()) {
+    const googlePlan = planGoogleMerchantSyncFromStorefrontVisibility(
+      current,
+      appliance,
+    )
+    await runGoogleMerchantVisibilitySyncPlan(applianceId, googlePlan)
+  }
 
   return { success: true, appliance }
 }

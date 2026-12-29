@@ -14,6 +14,14 @@ import {
   updateAppliance,
 } from '@/lib/data/appliances'
 import {
+  haveMerchantCatalogFieldsChanged,
+  isGoogleMerchantStorefrontVisible,
+  planGoogleMerchantSyncFromStorefrontVisibility,
+  primaryImageChangedForGoogle,
+  runGoogleMerchantVisibilitySyncPlan,
+  type GooglePrimaryImageLookupResult,
+} from '@/lib/google-merchant'
+import {
   applianceToProductMirrorPayload,
   inventoryPayloadToApplianceInput,
   resolveApplianceStatus,
@@ -309,6 +317,61 @@ async function commitRemovals(
   }
 }
 
+/** Read-only image lookup for Google sync only; never throws. */
+async function getPrimaryImagePhotoUrlForGoogle(
+  supabase: InventoryClient,
+  applianceId: string,
+): Promise<GooglePrimaryImageLookupResult> {
+  try {
+    const { data: applianceImage, error: applianceImageError } = await supabase
+      .from('appliance_images')
+      .select('photo_url')
+      .eq('appliance_id', applianceId)
+      .order('sort_order', { ascending: true })
+      .limit(1)
+      .maybeSingle()
+
+    if (applianceImageError) {
+      console.error(
+        '[appliance-dual-write] Google image lookup (appliance_images) failed:',
+        applianceImageError.message,
+      )
+      return { status: 'lookup_failed' }
+    }
+
+    if (applianceImage?.photo_url) {
+      return { status: 'ok', url: String(applianceImage.photo_url) }
+    }
+
+    const { data: productImage, error: productImageError } = await supabase
+      .from('product_images')
+      .select('photo_url')
+      .eq('product_id', applianceId)
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle()
+
+    if (productImageError) {
+      console.error(
+        '[appliance-dual-write] Google image lookup (product_images) failed:',
+        productImageError.message,
+      )
+      return { status: 'lookup_failed' }
+    }
+
+    return {
+      status: 'ok',
+      url: productImage?.photo_url ? String(productImage.photo_url) : null,
+    }
+  } catch (error) {
+    console.error(
+      '[appliance-dual-write] Google image lookup failed:',
+      error instanceof Error ? error.message : error,
+    )
+    return { status: 'lookup_failed' }
+  }
+}
+
 async function deleteStorageForAppliance(
   supabase: Awaited<ReturnType<typeof createClient>>,
   applianceId: string,
@@ -357,6 +420,8 @@ export async function createApplianceDualWrite(
     resolvedStatus === 'Published' ? 'Draft' : resolvedStatus
 
   let applianceId: string | null = null
+  let finalAppliance: Appliance | null = null
+  let uploadedImages = 0
 
   try {
     const appliance = await createAppliance(
@@ -368,13 +433,13 @@ export async function createApplianceDualWrite(
     applianceId = appliance.id
 
     await insertProductMirror(supabase, appliance)
-    const uploadedImages = await syncImagesFromForm(
+    uploadedImages = await syncImagesFromForm(
       supabase,
       formData,
       appliance.id,
     )
 
-    let finalAppliance: Appliance = appliance
+    finalAppliance = appliance
     if (resolvedStatus === 'Published') {
       finalAppliance = await updateAppliance(appliance.id, {
         status: 'Published',
@@ -396,11 +461,6 @@ export async function createApplianceDualWrite(
     }
 
     revalidateInventoryPaths(appliance.id)
-    return {
-      applianceId: appliance.id,
-      uploadedImages,
-      status: finalAppliance.status,
-    }
   } catch (error) {
     if (applianceId) {
       await supabase.from('product_images').delete().eq('product_id', applianceId)
@@ -409,6 +469,22 @@ export async function createApplianceDualWrite(
       await supabase.from('appliances').delete().eq('id', applianceId)
     }
     throw error
+  }
+
+  if (!applianceId || !finalAppliance) {
+    throw new Error('Appliance create did not complete.')
+  }
+
+  const googlePlan = planGoogleMerchantSyncFromStorefrontVisibility(
+    { lifecycle_state, status: insertStatus },
+    finalAppliance,
+  )
+  await runGoogleMerchantVisibilitySyncPlan(applianceId, googlePlan)
+
+  return {
+    applianceId,
+    uploadedImages,
+    status: finalAppliance.status,
   }
 }
 
@@ -422,6 +498,10 @@ export async function updateApplianceDualWrite(
   if (!existing) {
     throw new Error('Appliance not found.')
   }
+
+  const prevPrimaryImageForGoogle = isGoogleMerchantStorefrontVisible(existing)
+    ? await getPrimaryImagePhotoUrlForGoogle(supabase, applianceId)
+    : ({ status: 'ok', url: null } satisfies GooglePrimaryImageLookupResult)
 
   const removed = await validateRemovals(supabase, applianceId, formData)
   const productPayload = buildProductPayload(formData)
@@ -471,7 +551,45 @@ export async function updateApplianceDualWrite(
   }
 
   const cleanupWarning = await commitRemovals(supabase, applianceId, removed)
+
+  const finalAppliance = await getApplianceById(applianceId)
+  if (!finalAppliance) {
+    throw new Error('Appliance not found after update.')
+  }
+
+  const beforeVisible = isGoogleMerchantStorefrontVisible(existing)
+  const afterVisible = isGoogleMerchantStorefrontVisible(finalAppliance)
+
+  let relevantContentChanged = haveMerchantCatalogFieldsChanged(
+    existing,
+    finalAppliance,
+  )
+
+  if (beforeVisible && afterVisible) {
+    const nextPrimaryImageForGoogle = await getPrimaryImagePhotoUrlForGoogle(
+      supabase,
+      applianceId,
+    )
+    if (
+      primaryImageChangedForGoogle(
+        prevPrimaryImageForGoogle,
+        nextPrimaryImageForGoogle,
+      )
+    ) {
+      relevantContentChanged = true
+    }
+  }
+
+  const googlePlan = planGoogleMerchantSyncFromStorefrontVisibility(
+    existing,
+    finalAppliance,
+    relevantContentChanged,
+  )
+
   revalidateInventoryPaths(applianceId)
+
+  await runGoogleMerchantVisibilitySyncPlan(applianceId, googlePlan)
+
   return { uploadedImages, cleanupWarning }
 }
 

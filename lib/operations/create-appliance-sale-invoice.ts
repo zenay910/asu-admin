@@ -8,10 +8,17 @@ import {
   recomputeInvoiceTotals,
   type InvoiceWithLineItems,
 } from '@/lib/data/invoices'
+import {
+  planGoogleMerchantSyncFromStorefrontVisibility,
+  runGoogleMerchantVisibilitySyncPlan,
+  type StorefrontVisibilityState,
+} from '@/lib/google-merchant'
 import { transitionApplianceState } from '@/lib/inventory/transition-appliance-state'
+import { withGoogleMerchantSyncSuppressed } from '@/lib/integrations/google-merchant-sync-suppression'
 import { createPart, getPartById } from '@/lib/data/parts'
 import { createClient } from '@/lib/supabase/server'
 
+import type { Appliance } from '@/lib/types/inventory'
 import type { PaymentMethod } from '@/lib/types/operations'
 
 export type ApplianceSaleFeeInput = {
@@ -81,7 +88,19 @@ export async function createApplianceSaleInvoice(
     return saleError('This appliance has already been retired and cannot be sold again.')
   }
 
+  const saleVisibilityBefore: StorefrontVisibilityState = {
+    lifecycle_state: appliance.lifecycle_state,
+    status: appliance.status,
+  }
+
   let invoiceId: string | null = null
+  let successfulSale:
+    | {
+        invoiceId: string
+        invoice: InvoiceWithLineItems
+        soldAppliance: Appliance
+      }
+    | null = null
 
   try {
     const invoice = await createInvoice({
@@ -156,10 +175,8 @@ export async function createApplianceSaleInvoice(
 
     const updated = await recomputeInvoiceTotals(invoice.id)
 
-    const transitioned = await transitionApplianceState(
-      input.applianceId,
-      'Retired',
-      { status:'Sold' },
+    const transitioned = await withGoogleMerchantSyncSuppressed(() =>
+      transitionApplianceState(input.applianceId, 'Retired', { status: 'Sold' }),
     )
     if (!transitioned.success) {
       await deleteInvoice(invoice.id)
@@ -171,10 +188,10 @@ export async function createApplianceSaleInvoice(
       transitioned.appliance.status !== 'Sold'
     ) {
       await deleteInvoice(invoice.id)
-      await transitionApplianceState(
-        input.applianceId,
-        appliance.lifecycle_state,
-        { status: appliance.status },
+      await withGoogleMerchantSyncSuppressed(() =>
+        transitionApplianceState(input.applianceId, appliance.lifecycle_state, {
+          status: appliance.status,
+        }),
       )
       return saleError(
         'Appliance sale completed but lifecycle did not reach Retired/Sold as expected.',
@@ -187,10 +204,10 @@ export async function createApplianceSaleInvoice(
     revalidatePath('/dashboard/invoices')
     revalidatePath(`/dashboard/invoices/${invoice.id}`)
 
-    return {
-      success: true,
+    successfulSale = {
       invoiceId: invoice.id,
       invoice: updated,
+      soldAppliance: transitioned.appliance,
     }
   } catch (error) {
     if (invoiceId) {
@@ -202,6 +219,31 @@ export async function createApplianceSaleInvoice(
         : 'Failed to create appliance sale invoice.'
     return saleError(message)
   }
+
+  if (!successfulSale) {
+    return saleError('Failed to create appliance sale invoice.')
+  }
+
+  const saleSuccessResponse: CreateApplianceSaleInvoiceResult = {
+    success: true,
+    invoiceId: successfulSale.invoiceId,
+    invoice: successfulSale.invoice,
+  }
+
+  try {
+    const googlePlan = planGoogleMerchantSyncFromStorefrontVisibility(
+      saleVisibilityBefore,
+      successfulSale.soldAppliance,
+    )
+    await runGoogleMerchantVisibilitySyncPlan(input.applianceId, googlePlan)
+  } catch (error) {
+    console.error(
+      '[create-appliance-sale-invoice] Google Merchant post-sale sync failed:',
+      error instanceof Error ? error.message : error,
+    )
+  }
+
+  return saleSuccessResponse
 }
 
 /** Dev smoke test: sale invoice + Retired/Sold; already-Retired appliance rejected. */
