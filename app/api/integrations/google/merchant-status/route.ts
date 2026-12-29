@@ -3,10 +3,10 @@ import {
   getGoogleMerchantSyncDiagnostics,
   getMerchantEnvStatus,
 } from '@/lib/google-merchant'
-import { requireGoogleIntegrationUser } from '@/lib/integrations/google-oauth'
+import { requireGoogleMerchantAdminUser } from '@/lib/integrations/google-oauth'
 
 export async function GET() {
-  const auth = await requireGoogleIntegrationUser()
+  const auth = await requireGoogleMerchantAdminUser()
   if (!auth.ok) {
     return NextResponse.json(
       { success: false, error: auth.message },

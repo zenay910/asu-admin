@@ -14,8 +14,115 @@ export const GOOGLE_MERCHANT_OAUTH_SCOPE =
 
 const MAX_DIAGNOSTIC_ERROR_LENGTH = 500
 
-/** Network timeout for Google OAuth and Merchant API calls (Vercel-friendly). */
-const MERCHANT_FETCH_TIMEOUT_MS = 15_000
+/** Per-request ceiling for interactive OAuth (not counted against sync budget). */
+const MERCHANT_OAUTH_FETCH_TIMEOUT_MS = 15_000
+
+/** Total wall-clock budget for one inventory synchronization (token + Merchant API). */
+const DEFAULT_MERCHANT_SYNC_BUDGET_MS = 10_000
+
+function resolveMerchantSyncBudgetMs(): number {
+  const override = process.env.GOOGLE_MERCHANT_SYNC_BUDGET_MS
+  if (override && /^\d+$/.test(override.trim())) {
+    return Number(override.trim())
+  }
+  return DEFAULT_MERCHANT_SYNC_BUDGET_MS
+}
+
+export type GoogleMerchantErrorCategory =
+  | 'configuration'
+  | 'authentication'
+  | 'authorization'
+  | 'rate_limit'
+  | 'not_found'
+  | 'validation'
+  | 'network'
+  | 'timeout'
+  | 'upstream'
+  | 'stale_state'
+  | 'internal'
+
+const SENSITIVE_DIAGNOSTIC_PATTERNS: ReadonlyArray<RegExp> = [
+  /access_token[=:\s]["']?[A-Za-z0-9._~+/=-]+/gi,
+  /refresh_token[=:\s]["']?[A-Za-z0-9._~+/=-]+/gi,
+  /\bauthorization_code[=:\s]["']?[A-Za-z0-9._~+/=-]+/gi,
+  /client_secret[=:\s]["']?[A-Za-z0-9._~+/=-]+/gi,
+  /service[-_]?role[=:\s]["']?[A-Za-z0-9._~+/=-]+/gi,
+  /Bearer\s+[A-Za-z0-9._~+/=-]+/gi,
+  /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
+]
+
+export function redactSensitiveDiagnosticText(
+  value: string | null | undefined,
+): string {
+  if (typeof value !== 'string') {
+    return ''
+  }
+  let sanitized = value
+  for (const pattern of SENSITIVE_DIAGNOSTIC_PATTERNS) {
+    sanitized = sanitized.replace(pattern, '[redacted]')
+  }
+  return sanitized
+}
+
+export function buildGoogleMerchantDiagnostic(params: {
+  category: GoogleMerchantErrorCategory
+  description: string
+  httpStatus?: number
+}): string {
+  const statusPart =
+    params.httpStatus !== undefined ? ` HTTP ${params.httpStatus}` : ''
+  const description = redactSensitiveDiagnosticText(params.description).trim()
+  const body = description || 'Unexpected Google Merchant error.'
+  const composed = `[${params.category}]${statusPart} ${body}`
+  return sanitizeGoogleMerchantDiagnosticError(composed) ?? composed
+}
+
+export function classifyGoogleHttpFailure(
+  httpStatus: number,
+  rawHint?: string,
+): { category: GoogleMerchantErrorCategory; description: string } {
+  const hint = redactSensitiveDiagnosticText(rawHint).trim()
+  if (httpStatus === 401) {
+    return {
+      category: 'authentication',
+      description: hint || 'Google authentication failed.',
+    }
+  }
+  if (httpStatus === 403) {
+    return {
+      category: 'authorization',
+      description: hint || 'Google authorization failed.',
+    }
+  }
+  if (httpStatus === 404) {
+    return {
+      category: 'not_found',
+      description: hint || 'Google resource was not found.',
+    }
+  }
+  if (httpStatus === 400 || httpStatus === 422) {
+    return {
+      category: 'validation',
+      description: hint || 'Google rejected the request.',
+    }
+  }
+  if (httpStatus === 429) {
+    return {
+      category: 'rate_limit',
+      description: hint || 'Google rate limit exceeded.',
+    }
+  }
+  if (httpStatus >= 500) {
+    return {
+      category: 'upstream',
+      description: hint || 'Google upstream error.',
+    }
+  }
+  return {
+    category: 'upstream',
+    description: hint || `Google request failed (${httpStatus}).`,
+  }
+}
 
 export type GoogleMerchantAvailability = 'IN_STOCK' | 'OUT_OF_STOCK'
 
@@ -61,8 +168,6 @@ type MerchantProductInput = {
     brand: string
     includedDestinations: readonly string[]
     excludedDestinations: readonly string[]
-    pickupMethod: 'RESERVE'
-    pickupSla: 'SAME_DAY'
   }
 }
 
@@ -160,19 +265,62 @@ function getMerchantConfig(): MerchantConfig | null {
   }
 }
 
-async function merchantFetch(
+class MerchantSyncBudget {
+  private readonly deadlineMs: number
+
+  constructor(budgetMs = resolveMerchantSyncBudgetMs()) {
+    this.deadlineMs = Date.now() + budgetMs
+  }
+
+  remainingMs(): number {
+    return Math.max(0, this.deadlineMs - Date.now())
+  }
+
+  signalForNextRequest(): AbortSignal {
+    const remaining = this.remainingMs()
+    if (remaining <= 0) {
+      throw new Error('Google Merchant sync time budget exceeded.')
+    }
+    return AbortSignal.timeout(remaining)
+  }
+}
+
+async function oauthMerchantFetch(
   input: RequestInfo | URL,
   init?: RequestInit,
 ): Promise<Response> {
   try {
     return await fetch(input, {
       ...init,
-      signal: init?.signal ?? AbortSignal.timeout(MERCHANT_FETCH_TIMEOUT_MS),
+      signal: init?.signal ?? AbortSignal.timeout(MERCHANT_OAUTH_FETCH_TIMEOUT_MS),
     })
   } catch (error) {
     if (error instanceof Error && error.name === 'TimeoutError') {
       throw new Error(
-        `Google Merchant request timed out after ${MERCHANT_FETCH_TIMEOUT_MS}ms`,
+        `Google OAuth request timed out after ${MERCHANT_OAUTH_FETCH_TIMEOUT_MS}ms`,
+      )
+    }
+    throw error
+  }
+}
+
+async function syncMerchantFetch(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  budget: MerchantSyncBudget,
+): Promise<Response> {
+  try {
+    return await fetch(input, {
+      ...init,
+      signal: init?.signal ?? budget.signalForNextRequest(),
+    })
+  } catch (error) {
+    if (error instanceof Error && error.name === 'TimeoutError') {
+      const budgetExceeded = budget.remainingMs() <= 0
+      throw new Error(
+        budgetExceeded
+          ? 'Google Merchant sync time budget exceeded.'
+          : 'Google Merchant request timed out.',
       )
     }
     throw error
@@ -237,7 +385,7 @@ export function sanitizeGoogleMerchantDiagnosticError(
   value: string | null | undefined,
 ): string | null {
   if (typeof value !== 'string') return null
-  const trimmed = value.trim()
+  const trimmed = redactSensitiveDiagnosticText(value).trim()
   if (!trimmed) return null
   if (trimmed.length <= MAX_DIAGNOSTIC_ERROR_LENGTH) {
     return trimmed
@@ -265,7 +413,10 @@ export async function getGoogleMerchantSyncDiagnostics(): Promise<{
       ])
 
     if (error) {
-      serviceClientError = error.message
+      serviceClientError = buildGoogleMerchantDiagnostic({
+        category: 'internal',
+        description: 'Could not read Google Merchant store settings.',
+      })
       return {
         hasRefreshToken: false,
         lastSyncedAt: null,
@@ -297,9 +448,11 @@ export async function getGoogleMerchantSyncDiagnostics(): Promise<{
       lastError,
       serviceClientError: null,
     }
-  } catch (error) {
-    serviceClientError =
-      error instanceof Error ? error.message : 'Failed to read store_settings.'
+  } catch {
+    serviceClientError = buildGoogleMerchantDiagnostic({
+      category: 'internal',
+      description: 'Could not read Google Merchant store settings.',
+    })
     return {
       hasRefreshToken: false,
       lastSyncedAt: null,
@@ -373,17 +526,20 @@ export async function exchangeGoogleOAuthAuthorizationCode(
   }
 
   try {
-    const response = await merchantFetch('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        code,
-        client_id: clientId,
-        client_secret: clientSecret,
-        redirect_uri: redirectUri,
-        grant_type: 'authorization_code',
-      }),
-    })
+    const response = await oauthMerchantFetch(
+      'https://oauth2.googleapis.com/token',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: 'authorization_code',
+        }),
+      },
+    )
 
     const tokens = (await response.json()) as {
       refresh_token?: string
@@ -393,23 +549,33 @@ export async function exchangeGoogleOAuthAuthorizationCode(
     }
 
     if (!response.ok || tokens.error) {
+      const classified = classifyGoogleHttpFailure(
+        response.ok ? 400 : response.status,
+        tokens.error_description ?? tokens.error,
+      )
       return {
         ok: false,
-        message:
-          tokens.error_description ??
-          tokens.error ??
-          'Google authorization code exchange failed.',
+        message: buildGoogleMerchantDiagnostic({
+          category: classified.category,
+          description: classified.description,
+          httpStatus: response.ok ? 400 : response.status,
+        }),
       }
     }
 
     return { ok: true, refreshToken: tokens.refresh_token }
   } catch (error) {
+    const description =
+      error instanceof Error
+        ? error.message
+        : 'Google authorization code exchange failed.'
+    const category: GoogleMerchantErrorCategory =
+      description.includes('timed out') || description.includes('budget')
+        ? 'timeout'
+        : 'network'
     return {
       ok: false,
-      message:
-        error instanceof Error
-          ? error.message
-          : 'Google authorization code exchange failed.',
+      message: buildGoogleMerchantDiagnostic({ category, description }),
     }
   }
 }
@@ -417,17 +583,22 @@ export async function exchangeGoogleOAuthAuthorizationCode(
 async function getAccessToken(
   refreshToken: string,
   config: MerchantConfig,
+  budget: MerchantSyncBudget,
 ): Promise<string | null> {
-  const response = await merchantFetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: config.clientId,
-      client_secret: config.clientSecret,
-      refresh_token: refreshToken,
-      grant_type: 'refresh_token',
-    }),
-  })
+  const response = await syncMerchantFetch(
+    'https://oauth2.googleapis.com/token',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: config.clientId,
+        client_secret: config.clientSecret,
+        refresh_token: refreshToken,
+        grant_type: 'refresh_token',
+      }),
+    },
+    budget,
+  )
 
   const tokens = (await response.json()) as {
     access_token?: string
@@ -436,9 +607,17 @@ async function getAccessToken(
   }
 
   if (!response.ok || tokens.error || !tokens.access_token) {
+    const classified = classifyGoogleHttpFailure(
+      response.status,
+      tokens.error_description ?? tokens.error,
+    )
     console.error(
       '[google-merchant] Token refresh failed:',
-      tokens.error_description ?? tokens.error ?? response.statusText,
+      buildGoogleMerchantDiagnostic({
+        category: classified.category,
+        description: classified.description,
+        httpStatus: response.status,
+      }),
     )
     return null
   }
@@ -496,8 +675,6 @@ export function mapApplianceToProductInput(
       brand: appliance.brand || 'Unknown',
       includedDestinations: LOCAL_INCLUDED_DESTINATIONS,
       excludedDestinations: ONLINE_EXCLUDED_DESTINATIONS,
-      pickupMethod: 'RESERVE',
-      pickupSla: 'SAME_DAY',
     },
   }
 }
@@ -587,31 +764,48 @@ async function insertProductInput(
   accessToken: string,
   body: MerchantProductInput,
   config: MerchantConfig,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+  budget: MerchantSyncBudget,
+): Promise<
+  | { ok: true }
+  | { ok: false; diagnostic: string; httpStatus?: number }
+> {
   const dataSource = `accounts/${config.merchantId}/dataSources/${config.dataSourceId}`
   const url = new URL(
     `https://merchantapi.googleapis.com/products/v1/accounts/${config.merchantId}/productInputs:insert`,
   )
   url.searchParams.set('dataSource', dataSource)
 
-  const response = await merchantFetch(url.toString(), {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
+  const response = await syncMerchantFetch(
+    url.toString(),
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
     },
-    body: JSON.stringify(body),
-  })
+    budget,
+  )
 
   if (!response.ok) {
-    let message = response.statusText
+    let hint: string | undefined
     try {
       const errorBody = (await response.json()) as { error?: { message?: string } }
-      message = errorBody.error?.message ?? message
+      hint = errorBody.error?.message
     } catch {
-      // keep statusText
+      // ignore raw body
     }
-    return { ok: false, message }
+    const classified = classifyGoogleHttpFailure(response.status, hint)
+    return {
+      ok: false,
+      httpStatus: response.status,
+      diagnostic: buildGoogleMerchantDiagnostic({
+        category: classified.category,
+        description: classified.description,
+        httpStatus: response.status,
+      }),
+    }
   }
 
   return { ok: true }
@@ -622,28 +816,45 @@ async function insertLocalInventory(
   productId: string,
   body: LocalInventoryInput,
   config: MerchantConfig,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+  budget: MerchantSyncBudget,
+): Promise<
+  | { ok: true }
+  | { ok: false; diagnostic: string; httpStatus?: number }
+> {
   const parent = `accounts/${config.merchantId}/products/${productId}`
   const url = `https://merchantapi.googleapis.com/inventories/v1/${parent}/localInventories:insert`
 
-  const response = await merchantFetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
+  const response = await syncMerchantFetch(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
     },
-    body: JSON.stringify(body),
-  })
+    budget,
+  )
 
   if (!response.ok) {
-    let message = response.statusText
+    let hint: string | undefined
     try {
       const errorBody = (await response.json()) as { error?: { message?: string } }
-      message = errorBody.error?.message ?? message
+      hint = errorBody.error?.message
     } catch {
-      // keep statusText
+      // ignore raw body
     }
-    return { ok: false, message }
+    const classified = classifyGoogleHttpFailure(response.status, hint)
+    return {
+      ok: false,
+      httpStatus: response.status,
+      diagnostic: buildGoogleMerchantDiagnostic({
+        category: classified.category,
+        description: classified.description,
+        httpStatus: response.status,
+      }),
+    }
   }
 
   return { ok: true }
@@ -656,12 +867,18 @@ async function recordSyncOutcome(
   try {
     const supabase = createServiceClient()
     const now = new Date().toISOString()
+    const safeDetail =
+      sanitizeGoogleMerchantDiagnosticError(detail) ??
+      buildGoogleMerchantDiagnostic({
+        category: 'internal',
+        description: 'Google Merchant sync failed.',
+      })
     const rows = success
       ? [
           { setting_key: LAST_SYNCED_AT_KEY, setting_value: now },
           { setting_key: LAST_ERROR_KEY, setting_value: '' },
         ]
-      : [{ setting_key: LAST_ERROR_KEY, setting_value: detail }]
+      : [{ setting_key: LAST_ERROR_KEY, setting_value: safeDetail }]
 
     const { error } = await supabase.from('store_settings').upsert(rows, {
       onConflict: 'setting_key',
@@ -731,17 +948,37 @@ export function resolveGoogleMerchantAvailabilityForStatusChange(
   return null
 }
 
+async function applianceMatchesAvailabilityIntent(
+  applianceId: string,
+  availability: GoogleMerchantAvailability,
+): Promise<boolean> {
+  const current = await getApplianceById(applianceId)
+  if (!current) {
+    return false
+  }
+  const visible = isGoogleMerchantStorefrontVisible(current)
+  return availability === 'IN_STOCK' ? visible : !visible
+}
+
+function configurationSkipReason(missing: MerchantEnvKey[]): string {
+  return buildGoogleMerchantDiagnostic({
+    category: 'configuration',
+    description:
+      missing.length > 0
+        ? `Missing Google Merchant configuration: ${missing.join(', ')}`
+        : 'Google Merchant configuration is incomplete.',
+  })
+}
+
 async function syncApplianceToGoogle(
   applianceId: string,
   availability: GoogleMerchantAvailability,
 ): Promise<GoogleMerchantSyncResult> {
+  const syncBudget = new MerchantSyncBudget()
   const config = getMerchantConfig()
   if (!config) {
     const { missing } = getMerchantEnvStatus()
-    const reason =
-      missing.length > 0
-        ? `Google Merchant sync skipped: missing env vars: ${missing.join(', ')}`
-        : 'Google Merchant sync skipped: missing server configuration.'
+    const reason = configurationSkipReason(missing)
     console.error('[google-merchant]', reason)
     await recordSyncOutcome(false, reason)
     return { synced: false, reason }
@@ -749,21 +986,46 @@ async function syncApplianceToGoogle(
 
   const refreshToken = await getRefreshToken()
   if (!refreshToken) {
-    const reason = 'Google Merchant sync skipped: no refresh token in store_settings.'
+    const reason = buildGoogleMerchantDiagnostic({
+      category: 'configuration',
+      description:
+        'Google Merchant sync requires an OAuth refresh token in store settings.',
+    })
     console.error('[google-merchant]', reason)
     return { synced: false, reason }
   }
 
-  const accessToken = await getAccessToken(refreshToken, config)
+  let accessToken: string | null = null
+  try {
+    accessToken = await getAccessToken(refreshToken, config, syncBudget)
+  } catch (error) {
+    const description =
+      error instanceof Error ? error.message : 'Could not obtain access token.'
+    const category: GoogleMerchantErrorCategory = description.includes('budget')
+      ? 'timeout'
+      : description.includes('timed out')
+        ? 'timeout'
+        : 'network'
+    const reason = buildGoogleMerchantDiagnostic({ category, description })
+    await recordSyncOutcome(false, reason)
+    return { synced: false, reason }
+  }
+
   if (!accessToken) {
-    const reason = 'Google Merchant sync skipped: could not obtain access token.'
+    const reason = buildGoogleMerchantDiagnostic({
+      category: 'authentication',
+      description: 'Could not obtain Google access token for synchronization.',
+    })
     await recordSyncOutcome(false, reason)
     return { synced: false, reason }
   }
 
   const appliance = await getApplianceById(applianceId)
   if (!appliance) {
-    const reason = `Google Merchant sync skipped: appliance ${applianceId} not found.`
+    const reason = buildGoogleMerchantDiagnostic({
+      category: 'not_found',
+      description: `Appliance ${applianceId} was not found for Google synchronization.`,
+    })
     console.error('[google-merchant]', reason)
     return { synced: false, reason }
   }
@@ -772,14 +1034,92 @@ async function syncApplianceToGoogle(
     availability === 'IN_STOCK' &&
     !isGoogleMerchantStorefrontVisible(appliance)
   ) {
-    const reason = `Google Merchant sync skipped: appliance ${applianceId} is not storefront-visible (requires Listed + Published).`
+    const reason = buildGoogleMerchantDiagnostic({
+      category: 'validation',
+      description:
+        'IN_STOCK sync requires Listed lifecycle with Published status.',
+    })
     console.error('[google-merchant]', reason)
     return { synced: false, reason }
   }
 
+  const googleProductId = buildLegacyLocalProductId(config, appliance.id)
+  const localInventoryInput = mapApplianceToLocalInventoryInput(
+    appliance,
+    availability,
+    config,
+  )
+
+  if (availability === 'OUT_OF_STOCK') {
+    if (isGoogleMerchantStorefrontVisible(appliance)) {
+      const reason = buildGoogleMerchantDiagnostic({
+        category: 'stale_state',
+        description:
+          'Appliance is still storefront-visible; OUT_OF_STOCK sync was not sent.',
+      })
+      return { synced: false, reason }
+    }
+
+    let localResult:
+      | { ok: true }
+      | { ok: false; diagnostic: string; httpStatus?: number }
+    try {
+      localResult = await insertLocalInventory(
+        accessToken,
+        googleProductId,
+        localInventoryInput,
+        config,
+        syncBudget,
+      )
+    } catch (error) {
+      const description =
+        error instanceof Error ? error.message : 'Local inventory update failed.'
+      const category: GoogleMerchantErrorCategory = description.includes('budget')
+        ? 'timeout'
+        : 'network'
+      const reason = buildGoogleMerchantDiagnostic({ category, description })
+      await recordSyncOutcome(false, reason)
+      return { synced: false, reason }
+    }
+
+    if (!localResult.ok) {
+      const description =
+        localResult.httpStatus === 404
+          ? 'No matching Google product for local inventory update; the listing may never have been published to Google.'
+          : localResult.diagnostic
+      const reason =
+        localResult.httpStatus === 404
+          ? buildGoogleMerchantDiagnostic({
+              category: 'not_found',
+              description,
+              httpStatus: 404,
+            })
+          : localResult.diagnostic
+      console.error('[google-merchant]', reason)
+      await recordSyncOutcome(false, reason)
+      return { synced: false, reason }
+    }
+
+    if (!(await applianceMatchesAvailabilityIntent(applianceId, 'OUT_OF_STOCK'))) {
+      const reason = buildGoogleMerchantDiagnostic({
+        category: 'stale_state',
+        description:
+          'Appliance visibility changed before OUT_OF_STOCK completed; outcome was not recorded.',
+      })
+      return { synced: false, reason }
+    }
+
+    await recordSyncOutcome(true, availability)
+    return { synced: true, availability }
+  }
+
   const imageLink = await getPrimaryImageLink(applianceId)
   if (!imageLink) {
-    const reason = `Google Merchant sync skipped: no image for appliance ${applianceId}.`
+    const reason = buildGoogleMerchantDiagnostic({
+      category: 'validation',
+      description:
+        'Cannot publish to Google Merchant without a primary product image.',
+    })
     console.error('[google-merchant]', reason)
     await recordSyncOutcome(false, reason)
     return { synced: false, reason }
@@ -792,31 +1132,67 @@ async function syncApplianceToGoogle(
     config,
   )
 
-  const productResult = await insertProductInput(accessToken, productInput, config)
-  if (!productResult.ok) {
-    const reason = `Google Merchant API error: ${productResult.message}`
-    console.error('[google-merchant]', reason)
+  let productResult:
+    | { ok: true }
+    | { ok: false; diagnostic: string; httpStatus?: number }
+  try {
+    productResult = await insertProductInput(
+      accessToken,
+      productInput,
+      config,
+      syncBudget,
+    )
+  } catch (error) {
+    const description =
+      error instanceof Error ? error.message : 'Product submission failed.'
+    const category: GoogleMerchantErrorCategory = description.includes('budget')
+      ? 'timeout'
+      : 'network'
+    const reason = buildGoogleMerchantDiagnostic({ category, description })
     await recordSyncOutcome(false, reason)
     return { synced: false, reason }
   }
 
-  const googleProductId = buildLegacyLocalProductId(config, appliance.id)
-  const localInventoryInput = mapApplianceToLocalInventoryInput(
-    appliance,
-    availability,
-    config,
-  )
+  if (!productResult.ok) {
+    console.error('[google-merchant]', productResult.diagnostic)
+    await recordSyncOutcome(false, productResult.diagnostic)
+    return { synced: false, reason: productResult.diagnostic }
+  }
 
-  const localResult = await insertLocalInventory(
-    accessToken,
-    googleProductId,
-    localInventoryInput,
-    config,
-  )
-  if (!localResult.ok) {
-    const reason = `Google Merchant local inventory error: ${localResult.message}`
-    console.error('[google-merchant]', reason)
+  let localResult:
+    | { ok: true }
+    | { ok: false; diagnostic: string; httpStatus?: number }
+  try {
+    localResult = await insertLocalInventory(
+      accessToken,
+      googleProductId,
+      localInventoryInput,
+      config,
+      syncBudget,
+    )
+  } catch (error) {
+    const description =
+      error instanceof Error ? error.message : 'Local inventory update failed.'
+    const category: GoogleMerchantErrorCategory = description.includes('budget')
+      ? 'timeout'
+      : 'network'
+    const reason = buildGoogleMerchantDiagnostic({ category, description })
     await recordSyncOutcome(false, reason)
+    return { synced: false, reason }
+  }
+
+  if (!localResult.ok) {
+    console.error('[google-merchant]', localResult.diagnostic)
+    await recordSyncOutcome(false, localResult.diagnostic)
+    return { synced: false, reason: localResult.diagnostic }
+  }
+
+  if (!(await applianceMatchesAvailabilityIntent(applianceId, 'IN_STOCK'))) {
+    const reason = buildGoogleMerchantDiagnostic({
+      category: 'stale_state',
+      description:
+        'Appliance visibility changed before IN_STOCK completed; outcome was not recorded.',
+    })
     return { synced: false, reason }
   }
 
@@ -843,11 +1219,15 @@ export async function runGoogleMerchantVisibilitySyncPlan(
         return await syncGoogleMerchantOnPublishedUpdate(applianceId)
     }
   } catch (error) {
-    const reason =
+    const description =
       error instanceof Error
         ? error.message
         : 'Unexpected Google Merchant sync failure.'
-    console.error('[google-merchant] Unexpected error:', error)
+    const reason = buildGoogleMerchantDiagnostic({
+      category: 'internal',
+      description,
+    })
+    console.error('[google-merchant] Unexpected error:', reason)
     await recordSyncOutcome(false, reason)
     return { synced: false, reason }
   }
@@ -884,11 +1264,15 @@ export async function syncGoogleMerchantOnStatusChange(
 
     return await syncApplianceToGoogle(applianceId, availability)
   } catch (error) {
-    const reason =
+    const description =
       error instanceof Error
         ? error.message
         : 'Unexpected Google Merchant sync failure.'
-    console.error('[google-merchant] Unexpected error:', error)
+    const reason = buildGoogleMerchantDiagnostic({
+      category: 'internal',
+      description,
+    })
+    console.error('[google-merchant] Unexpected error:', reason)
     await recordSyncOutcome(false, reason)
     return { synced: false, reason }
   }
@@ -920,11 +1304,15 @@ export async function syncGoogleMerchantOnPublishedUpdate(
 
     return await syncApplianceToGoogle(applianceId, 'IN_STOCK')
   } catch (error) {
-    const reason =
+    const description =
       error instanceof Error
         ? error.message
         : 'Unexpected Google Merchant sync failure.'
-    console.error('[google-merchant] Unexpected error:', error)
+    const reason = buildGoogleMerchantDiagnostic({
+      category: 'internal',
+      description,
+    })
+    console.error('[google-merchant] Unexpected error:', reason)
     await recordSyncOutcome(false, reason)
     return { synced: false, reason }
   }

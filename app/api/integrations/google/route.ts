@@ -3,11 +3,11 @@ import { GOOGLE_MERCHANT_OAUTH_SCOPE } from '@/lib/google-merchant'
 import {
   appendGoogleOAuthStateCookies,
   generateGoogleOAuthState,
-  requireGoogleIntegrationUser,
+  requireGoogleMerchantAdminUser,
 } from '@/lib/integrations/google-oauth'
 
 export async function GET() {
-  const auth = await requireGoogleIntegrationUser()
+  const auth = await requireGoogleMerchantAdminUser()
   if (!auth.ok) {
     return NextResponse.json({ error: auth.message }, { status: auth.status })
   }

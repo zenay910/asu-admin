@@ -10,7 +10,7 @@ import {
   GOOGLE_OAUTH_STATE_COOKIE,
   GOOGLE_OAUTH_USER_COOKIE,
   readGoogleOAuthCookie,
-  requireGoogleIntegrationUser,
+  requireGoogleMerchantAdminUser,
   validateGoogleOAuthState,
 } from '@/lib/integrations/google-oauth'
 
@@ -26,7 +26,7 @@ function oauthErrorRedirect(
 }
 
 export async function GET(request: NextRequest) {
-  const auth = await requireGoogleIntegrationUser()
+  const auth = await requireGoogleMerchantAdminUser()
   if (!auth.ok) {
     const response = NextResponse.json(
       { error: auth.message },
