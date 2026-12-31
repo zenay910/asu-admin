@@ -970,9 +970,12 @@ function configurationSkipReason(missing: MerchantEnvKey[]): string {
   })
 }
 
+type SnapshotGuard = (appliance: Appliance) => boolean
+
 async function syncApplianceToGoogle(
   applianceId: string,
   availability: GoogleMerchantAvailability,
+  approveSnapshot?: SnapshotGuard,
 ): Promise<GoogleMerchantSyncResult> {
   const syncBudget = new MerchantSyncBudget()
   const config = getMerchantConfig()
@@ -1041,6 +1044,11 @@ async function syncApplianceToGoogle(
     })
     console.error('[google-merchant]', reason)
     return { synced: false, reason }
+  }
+
+  // Validate the same row used to build both outgoing requests.
+  if (approveSnapshot && !approveSnapshot(appliance)) {
+    return { synced: false, reason: 'Listing no longer matches the approved snapshot.' }
   }
 
   const googleProductId = buildLegacyLocalProductId(config, appliance.id)
@@ -1284,6 +1292,7 @@ export async function syncGoogleMerchantOnStatusChange(
  */
 export async function syncGoogleMerchantOnPublishedUpdate(
   applianceId: string,
+  approveSnapshot?: SnapshotGuard,
 ): Promise<GoogleMerchantSyncResult> {
   try {
     const appliance = await getApplianceById(applianceId)
@@ -1302,7 +1311,7 @@ export async function syncGoogleMerchantOnPublishedUpdate(
       }
     }
 
-    return await syncApplianceToGoogle(applianceId, 'IN_STOCK')
+    return await syncApplianceToGoogle(applianceId, 'IN_STOCK', approveSnapshot)
   } catch (error) {
     const description =
       error instanceof Error

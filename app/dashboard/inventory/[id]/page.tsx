@@ -21,6 +21,13 @@ import {
 import { listCompatibleParts } from '@/lib/data/part-compatibility'
 import { getApplianceDetailById } from '@/lib/data/appliances'
 import { getRefurbishmentByAppliance } from '@/lib/data/refurbishments'
+import { createClient } from '@/lib/supabase/server'
+import { GoogleMerchantPreviewSync } from '@/components/google-merchant-preview-sync'
+import {
+  GOOGLE_MERCHANT_PREVIEW_APPLIANCE_ID,
+  isGoogleMerchantPreview,
+} from '@/lib/integrations/google-merchant-preview'
+import { isGoogleMerchantAdminUser } from '@/lib/integrations/google-oauth'
 import { formatDateTime, formatMoney } from '@/lib/format'
 import type {
   Appliance,
@@ -149,6 +156,18 @@ export default async function ApplianceDetailPage({ params }: PageProps) {
         .join(' · ')
     : [appliance.brand, appliance.model_number].filter(Boolean).join(' · ')
 
+  let showGoogleMerchantPreviewSync = false
+
+  if (isGoogleMerchantPreview() && appliance.id === GOOGLE_MERCHANT_PREVIEW_APPLIANCE_ID) {
+    const supabase = await createClient()
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    showGoogleMerchantPreviewSync =
+      user != null &&
+      isGoogleMerchantAdminUser(user.id)
+  }
+
   return (
     <div className="space-y-8">
       <Link href="/dashboard/inventory/view"
@@ -164,6 +183,13 @@ export default async function ApplianceDetailPage({ params }: PageProps) {
             <Button asChild className="bg-[#1A1E3F] text-white hover:bg-[#30365c]">
               <Link href={`/dashboard/inventory/edit/${appliance.id}`}><Pencil /> Edit appliance</Link>
             </Button>
+            {showGoogleMerchantPreviewSync ? (
+              <GoogleMerchantPreviewSync
+                applianceId={appliance.id}
+                modelNumber={appliance.model_number}
+                price={appliance.price}
+              />
+            ) : null}
             <Button variant="outline" asChild>
               <Link
                 href={`/dashboard/parts/new?applianceId=${encodeURIComponent(appliance.id)}&model=${encodeURIComponent(appliance.model_number)}`}
